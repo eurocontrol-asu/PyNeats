@@ -63,7 +63,7 @@ Retrieves atmospheric data from **DWD's ICON NWP model** and provides:
 ### 1.5 Emissions
 
 - Computes **emission indices and numbers** (vPM and nvPM).
-- Supports relevant emissions models (**BFFM2**, **T4/T2**, …).
+- Supports relevant emissions models (**BFFM2**, **MEEM2**, **T4/T2**, …).
 - Accounts for fuel properties.
 
 ### 1.6 Climate Effect Models
@@ -237,7 +237,7 @@ The figure selects the row of the mapping tables, and thus the BADA model: the B
 
 ### 3.5 Emissions Model
 
-PyNeats uses the emission model within **PyContrails** that implements the **BFFM2** and **T4/T2** models.
+PyNeats uses the emission model within **PyContrails**: **BFFM2** for the gaseous emissions (NOx, CO, HC) and **MEEM2** for nvPM (`use_meem = True` in `DEFAULT_EMISSIONS_KWARGS`). For an engine without nvPM data in the ICAO EDB, nvPM comes from its smoke numbers (SCOPE11 with MEEM2). The pycontrails default (T4/T2) can be selected with `params["emissions"]["emissions_kwargs"] = {"use_meem": False}`.
 
 To account for fuel properties provided by AOs, a **custom `NEATSFuel` class** has been designed specifically for NEATS. This class is passed to the initial PyContrails `Flight` object at the start of the computation and defines the following properties.
 

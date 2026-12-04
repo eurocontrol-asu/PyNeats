@@ -256,7 +256,10 @@ MAX_NONCO2_CO2_RATIO: Final[float] = 1000.0
 # Emissions model parameters
 # Configuration options passed to PyContrails emissions calculation engine
 DEFAULT_EMISSIONS_KWARGS: Final[Mapping[str, Any]] = {
-    "use_meem": False,  # MEEM (Mission Emissions Estimation Methodology) for NOx - disabled by default
+    # nvPM emission indices from the MEEM2 workflow of pycontrails (MEEM2, or
+    # SCOPE11 with MEEM2 for an engine without nvPM data in the ICAO EDB)
+    # instead of the T4/T2 one. nvPM only: NOx, CO and HC are not changed.
+    "use_meem": True,
 }
 
 # Contrail cirrus impact parameters (CoCiP Model)

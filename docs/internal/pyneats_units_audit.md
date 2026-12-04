@@ -1196,6 +1196,16 @@ for a separate decision and were not fixed.
     contrail-based values (`contrails_ef_J` and the `Contrails` climate metrics) are compared
     at rtol 5e-3; everything else stays at 1e-3, and the FleetRunner golden tests are
     unchanged. To investigate: whether the two runners should give identical contrails.
+  - **Update 2026-12-04 (MEEM2 golden files).** With PyNEATS' `dt_integration` of 1 min both
+    runs put their time steps on whole minutes (`Cocip._set_timesteps` rounds the start up to
+    `dt_integration`), so a different grid alignment is unlikely to be the cause; a different
+    met/rad downselection (fleet vs flight domain) remains a candidate, not verified. Measured
+    on the 8 FlightRunner cases × 5 flights: the flight's contrail CO2eq (H = 100) differs by at
+    most 2.8e-4 (FDX5067, `q_fuel`) on 39 pairs, and by 1.06e-2 on UAE62Y `q_fuel`, where the
+    contrails formed at waypoints 425–426 live 3.8 h with FleetRunner and 5.9 h with
+    FlightRunner. That pair is listed in `FLIGHT_RUNNER_CONTRAILS_NOT_COMPARED`: its contrails
+    are not compared in the FlightRunner test (all other values are), and the FleetRunner
+    golden tests still compare them.
 
 - **I13. A non-finite BADA fuel flow made the mass NaN for the rest of the flight.** Found
   2026-10-23 during the low-speed filter work. *Fixed on branch `fix/bada-nonfinite-fuel-flow`

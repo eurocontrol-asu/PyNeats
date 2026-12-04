@@ -301,8 +301,8 @@ nested `climate_impact`), the input attributes the flight has (e.g.
 emissions with: `engine_uid`, or its latest successor when the ICAO EDB marks
 it as superseded; `null` when the UID is not in the EDB; a list for a
 multi-engine flight), `gaseous_data_source` (e.g. `"FFM2"`), `nvpm_data_source`
-(e.g. `"ICAO EDB (T4/T2)"`, `"ICAO EDB (SCOPE11 with T4/T2)"`, `"Constant"`, or
-`"Constant (fallback: ICAO EDB (SCOPE11 with T4/T2) gave NaN nvPM)"` for an
+(e.g. `"ICAO EDB (MEEM2)"`, `"ICAO EDB (SCOPE11 with MEEM2)"`, `"Constant"`, or
+`"Constant (fallback: ICAO EDB (SCOPE11 with MEEM2) gave NaN nvPM)"` for an
 engine whose nvPM estimate is NaN at every point, see
 [usage](../howto/usage.md)), the flight totals `total_co2`, `total_h2o`, `total_nox`,
 ... (kg; `total_nvpm_number` is a number of particles), and the nested
