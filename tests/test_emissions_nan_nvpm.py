@@ -74,7 +74,7 @@ def test_fallback_gives_constant_nvpm(
     np.testing.assert_array_equal(out["nvpm_ei_n"], ref["nvpm_ei_n"])
     np.testing.assert_array_equal(out["nvpm_ei_m"], ref["nvpm_ei_m"])
     assert out.attrs["nvpm_data_source"] == (
-        "Constant (fallback: ICAO EDB (SCOPE11 with T4/T2) gave NaN nvPM)"
+        "Constant (fallback: ICAO EDB (SCOPE11 with MEEM2) gave NaN nvPM)"
     )
     assert out.attrs["engine_uid_used"] == engine_uid
     # nvPM segment values and totals recomputed from the new emission indices

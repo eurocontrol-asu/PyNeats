@@ -236,6 +236,8 @@ or its latest successor when the ICAO EDB marks that UID as superseded (for
 example `01P21GE217` → `07P27GE240`, GE90-115B), and `None` when the UID is not
 in the EDB; pycontrails then uses constant emission indices.
 
+PyNeats computes nvPM with the MEEM2 workflow of pycontrails (`use_meem = True`
+in `DEFAULT_EMISSIONS_KWARGS`; `nvpm_data_source` is then `"ICAO EDB (MEEM2)"`).
 pycontrails estimates nvPM with SCOPE11 (from the smoke numbers) for an engine
 without nvPM data in the ICAO EDB. SCOPE11 needs the bypass ratio, which EDB
 v32 does not give for PW4098 (`5PW076`) and JT9D (`8PW086`, `8PW087`,
