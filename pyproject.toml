@@ -221,7 +221,6 @@ no_implicit_optional = false
 [[tool.mypy.overrides]]
 module = [
     "pycontrails.*",
-    "climaccf.*",
     "openap.*",
     "pybada.*",
     "xarray.*",

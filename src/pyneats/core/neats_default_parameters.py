@@ -62,8 +62,8 @@ DEFAULT_EMISSIONS_KWARGS : Mapping[str, Any]
     Default emissions model keyword arguments.
 DEFAULT_COCIP_KWARGS : Mapping[str, Any]
     Default CoCiP model keyword arguments.
-DEFAULT_CLIMACCF_KWARGS : Mapping[str, Any]
-    Default ClimAccf model keyword arguments.
+DEFAULT_ACCF_KWARGS : Mapping[str, Any]
+    Default aCCF (Method C) keyword arguments.
 DEFAULT_AROMATICS_CONTENT : float
     Default aromatics content for fuel (fraction scale; unused).
 DEFAULT_SULPHUR_CONTENT : float
@@ -119,7 +119,7 @@ __all__ = [
     "DEFAULT_TRUE_AIR_SPEED_SMOOTHING_POLYORDER",
     "DEFAULT_EMISSIONS_KWARGS",
     "DEFAULT_COCIP_KWARGS",
-    "DEFAULT_CLIMACCF_KWARGS",
+    "DEFAULT_ACCF_KWARGS",
     "NON_CO2_SCALINGS",
     "DEFAULT_NON_CO2_SCALING",
     "DEFAULT_ROCD_PHASE_THRESHOLD",
@@ -306,9 +306,9 @@ else:
     }
 
 # Aviation Radiative Forcing Index (RFI) and Climate Impact parameters
-# ClimAccf uses ACCF (Aviation Radiative Forcing Index-Component Impact Factor) methodology
-ACCFS_VERSIONS = Literal["V1.0", "V1.0A"]
-DEFAULT_ACCF_VERSION: Final[ACCFS_VERSIONS] = "V1.0A"  # Latest ACCF methodology version
+# aCCF: algorithmic climate change functions (Method C)
+ACCFS_VERSIONS = Literal["V1.0A"]
+DEFAULT_ACCF_VERSION: Final[ACCFS_VERSIONS] = "V1.0A"  # The only aCCF version
 
 # Non-CO2 scaling of Methods C and D (see core/non_co2_scaling.py):
 # - "accf_version": Method C divides by ACCF_SCALE_*[accf_v] and by
@@ -318,20 +318,11 @@ DEFAULT_ACCF_VERSION: Final[ACCFS_VERSIONS] = "V1.0A"  # Latest ACCF methodology
 NON_CO2_SCALINGS = Literal["accf_version", "scaling_to_baseline_2026"]
 DEFAULT_NON_CO2_SCALING: Final[NON_CO2_SCALINGS] = "accf_version"
 
-# ClimAccf model configuration
-# Computes climate impact factors for CO2, NOx (via aviation induced NOx and ozone), CH4, H2O, and contrails
-DEFAULT_CLIMACCF_KWARGS: Final[Mapping[str, Any]] = {
-    "emission_scenario": "pulse",  # Pulse emission scenario (vs. continuous background)
-    "climate_indicator": "ATR",  # Average Temperature Response (ATR) - to be converted afterwards to GWP
-    "time_horizon": 20,  # 20-year time horizon default output from aCCFs
-    "accf_v": DEFAULT_ACCF_VERSION,  # Use latest ACCF version specified above
-    "issr_rhi_threshold": 1.0,  # RHI threshold for ice-supersaturated region detection
-    "efficacy": False,  # Disable efficacy weighting (use direct radiative forcing)
-    "forecast_step": 12,  # Use 12-hour meteorological forecast data
+# aCCF (Method C) configuration, read by the "local_accf" step and the GWP step
+DEFAULT_ACCF_KWARGS: Final[Mapping[str, Any]] = {
+    "time_horizon": 20,  # 20-year time horizon of the aCCF output (ATR20)
+    "accf_v": DEFAULT_ACCF_VERSION,  # aCCF version
     "PMO": True,  # Include primary-mode ozone (PMO, long-term O3 decrease from NOx-driven CH4 loss)
-    "pfca": "PCFA-SAC",  # Probabilistic fuel consumption approach with SAC radiative forcing
-    "horizontal_resolution": None,  # Use native data resolution
-    "unit_K_per_kg_fuel": False,  # Output in ATR units (not K per kg fuel)
 }
 # Compared with the pycontrails air_pressure column [Pa]; 40000 Pa = 400 hPa
 DEFAULT_ACCF_VALIDITY_PRESSURE = 40000  # Pressure level (Pa) for ACCF validity check

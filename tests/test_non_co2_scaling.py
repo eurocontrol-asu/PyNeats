@@ -154,23 +154,22 @@ def _flight(n: int = 3) -> Flight:
 
 
 @pytest.mark.parametrize(
-    ("compute", "table"),
+    ("compute", "param", "table"),
     [
-        ("compute_o3", ACCF_SCALE_03),
-        ("compute_ch4", ACCF_SCALE_CH4),
-        ("compute_h2o", ACCF_SCALE_H2O),
+        ("compute_o3", "scale_o3", ACCF_SCALE_03),
+        ("compute_ch4", "scale_ch4", ACCF_SCALE_CH4),
+        ("compute_h2o", "scale_h2o", ACCF_SCALE_H2O),
     ],
 )
 def test_local_accf_accf_version_divides_by_version_scale(
-    compute: str, table: dict[str, float]
+    compute: str, param: str, table: dict[str, float]
 ) -> None:
-    """Default scaling: the V1.0A divisor, as before (same operations)."""
+    """Default scaling: the raw regression divided by the V1.0A factor."""
     flight = _flight()
     got = getattr(_model(), compute)(flight)
-    v1 = getattr(_model(accf_kwargs={"accf_v": "V1.0", "PMO": True}), compute)(flight)
-    np.testing.assert_allclose(
-        got * table["V1.0A"], v1 * table["V1.0"], rtol=1e-12, atol=0.0
-    )
+    raw = getattr(_model(**{param: {"V1.0A": 1.0}}), compute)(flight)
+    assert np.any(raw != 0.0)
+    np.testing.assert_allclose(got * table["V1.0A"], raw, rtol=1e-12, atol=0.0)
 
 
 @pytest.mark.parametrize(
@@ -279,18 +278,36 @@ def test_agwp_attrs_follow_horizons() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_accf_v10_is_rejected() -> None:
+    """aCCF V1.0 was removed: only V1.0A has scaling factors."""
+    with pytest.raises(ACCFStepError, match=r"Unknown ACCF version 'V1\.0' for"):
+        LocalACCFParams(accf_kwargs={"accf_v": "V1.0", "PMO": True})
+
+
+def test_climaccf_backend_is_not_registered() -> None:
+    """The "accf" (CLIMaCCF) backend was removed."""
+    from pyneats.core.steps_registry import known
+    from pyneats.steps.climate_functions.protocol import NonCO2Model
+
+    names = set(known(NonCO2Model))  # type: ignore[type-abstract]
+    assert "accf" not in names
+    assert {"local_accf", "open_airclim"} <= names
+
+
 def test_runner_config_default_is_accf_version() -> None:
     assert RunnerConfig().non_co2_scaling == "accf_version"
 
 
 def test_with_non_co2_scaling_sets_steps_and_copies_params() -> None:
-    given = {"non_co2_model": {"accf_kwargs": {"accf_v": "V1.0", "PMO": True}}}
+    given = {"non_co2_model": {"accf_kwargs": {"accf_v": "V1.0A", "PMO": False}}}
     cfg = RunnerConfig(params=given)
     out = with_non_co2_scaling(cfg)
     assert out.params["non_co2_model"]["non_co2_scaling"] == "accf_version"
     assert out.params["climate_impact"]["non_co2_scaling"] == "accf_version"
     # the caller's params are not changed
-    assert given == {"non_co2_model": {"accf_kwargs": {"accf_v": "V1.0", "PMO": True}}}
+    assert given == {
+        "non_co2_model": {"accf_kwargs": {"accf_v": "V1.0A", "PMO": False}}
+    }
     assert cfg.params is given
 
 
@@ -305,7 +322,6 @@ def test_with_non_co2_scaling_rejects_conflicting_step_param() -> None:
     [
         ("local_accf", "no Method C divisor yet"),
         ("open_airclim", "no Method D divisor yet"),
-        ("accf", "not supported by the 'accf'"),
     ],
 )
 def test_with_non_co2_scaling_fails_at_start_up(
