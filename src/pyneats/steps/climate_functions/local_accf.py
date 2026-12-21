@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field
 from typing import Any
+from typing import get_args
 
 import numpy as np
 import pandas as pd
@@ -23,13 +24,9 @@ from numpy.typing import NDArray
 from pycontrails import Flight
 from pycontrails.core.met import MetDataset
 
+from pyneats.core.neats_default_parameters import ACCFS_VERSIONS
 from pyneats.core.neats_default_parameters import DEFAULT_ACCF_KWARGS
 from pyneats.core.neats_default_parameters import DEFAULT_ACCF_VALIDITY_PRESSURE
-from pyneats.core.non_co2_scaling import ACCF_VERSION_SCALING
-from pyneats.core.non_co2_scaling import non_co2_scaling_divisors
-from pyneats.core.physics import ACCF_SCALE_03
-from pyneats.core.physics import ACCF_SCALE_CH4
-from pyneats.core.physics import ACCF_SCALE_H2O
 from pyneats.core.physics import PMO_CH4_RF_RATIO
 from pyneats.core.physics import PVU_PER_SI
 from pyneats.core.physics import SOLAR_CONSTANT
@@ -74,37 +71,13 @@ class LocalACCFParams(ClimateParams):
     col_air_pressure: str = "air_pressure"  # [Pa]
     col_phase: str = "phase"
 
-    # Version-specific divisors applied to the raw regressions (dimensionless),
-    # under the "accf_version" non-CO2 scaling only; other scalings use the
-    # Method C divisors of core/physics.py (see core/non_co2_scaling.py)
-    scale_o3: Mapping[str, float] = field(default_factory=lambda: ACCF_SCALE_03)
-    scale_ch4: Mapping[str, float] = field(
-        default_factory=lambda: ACCF_SCALE_CH4,
-    )
-    scale_h2o: Mapping[str, float] = field(
-        default_factory=lambda: ACCF_SCALE_H2O,
-    )
     solar_constant: float = SOLAR_CONSTANT  # [W m^-2]
 
     def __post_init__(self) -> None:
-        if self.non_co2_scaling != ACCF_VERSION_SCALING:
-            # Fails here, at construction, if a divisor is not set yet
-            try:
-                non_co2_scaling_divisors(self.non_co2_scaling, "C")
-            except ValueError as e:
-                raise ACCFStepError(str(e)) from None
-            return
-        if self.accf_kwargs["accf_v"] not in self.scale_o3:
+        if self.accf_kwargs["accf_v"] not in get_args(ACCFS_VERSIONS):
             raise ACCFStepError(
-                f"Unknown ACCF version '{self.accf_kwargs['accf_v']}' for O3 scaling."
-            )
-        if self.accf_kwargs["accf_v"] not in self.scale_ch4:
-            raise ACCFStepError(
-                f"Unknown ACCF version '{self.accf_kwargs['accf_v']}' for CH4 scaling."
-            )
-        if self.accf_kwargs["accf_v"] not in self.scale_h2o:
-            raise ACCFStepError(
-                f"Unknown ACCF version '{self.accf_kwargs['accf_v']}' for H2O scaling."
+                f"Unknown ACCF version '{self.accf_kwargs['accf_v']}'; "
+                f"expected one of {list(get_args(ACCFS_VERSIONS))}"
             )
 
 
@@ -162,36 +135,15 @@ class LocalACCFModel(
 
     Key Features:
         - Species-specific formulations based on meteorological parameters
-        - Version-specific scaling factors
+        - No scaling here: the columns hold the aCCF V1.0A regressions as they
+          are. The GWP step multiplies them by the non-CO2 scaling factor
+          (see ``pyneats.core.non_co2_scaling``).
         - Optional PMO column (``ATR_20_PMO`` = PMO_CH4_RF_RATIO x ``ATR_20_CH4``)
     """
 
     default_params = LocalACCFParams
 
     # ---- plumbing ----
-    def _divisor(self, species: str, by_version: Mapping[str, float]) -> float:
-        """Divisor of the raw ``species`` regression (dimensionless).
-
-        ``by_version[accf_v]`` under the "accf_version" non-CO2 scaling, else
-        the Method C divisor of the selected scaling.
-        """
-        divisors = non_co2_scaling_divisors(self.params.non_co2_scaling, "C")
-        if divisors is None:
-            return by_version[self.params.accf_kwargs["accf_v"]]
-        return divisors[species]
-
-    def _pmo_factor(self) -> float:
-        """Factor of ``ATR_20_PMO`` on top of 0.29 x ``ATR_20_CH4`` (dimensionless).
-
-        1.0 under the "accf_version" non-CO2 scaling. Else the CH4 divisor over
-        the PMO divisor of the selected scaling, so that PMO is scaled by its
-        own divisor (1.0 when the scaling gives PMO the CH4 divisor).
-        """
-        divisors = non_co2_scaling_divisors(self.params.non_co2_scaling, "C")
-        if divisors is None:
-            return 1.0
-        return divisors["CH4"] / divisors["PMO"]
-
     def _require_cols(self, flight: Flight, cols: list[str]) -> None:
         columns = list(flight.data.keys())
         missing = [c for c in cols if c not in columns]
@@ -224,9 +176,6 @@ class LocalACCFModel(
             np.isfinite(accf), np.maximum(accf, 0.0), np.nan
         )  # clamp negatives to 0
         try:
-            # Scaling with the version-specific or non-CO2 scaling divisor
-            accf /= self._divisor("O3", self.params.scale_o3)
-
             # convert from K-per-kg(NOx as NO2) to K-per-kg(fuel) with NOx EI
             accf *= _as_np(flight[self.params.col_nox_ei])
 
@@ -234,9 +183,7 @@ class LocalACCFModel(
             accf *= _as_np(flight[self.params.col_fuel_burn])
 
         except KeyError as e:
-            raise ACCFStepError(
-                f"Unknown ACCF version for O3: {self.params.accf_kwargs['accf_v']}"
-            ) from e
+            raise ACCFStepError(f"Missing flight column for O3: {e}") from e
 
         return accf
 
@@ -270,9 +217,6 @@ class LocalACCFModel(
             np.isfinite(accf), np.minimum(accf, 0.0), np.nan
         )  # clamp positives to 0
         try:
-            # Scaling with the version-specific or non-CO2 scaling divisor
-            accf /= self._divisor("CH4", self.params.scale_ch4)
-
             # convert from K-per-kg(NOx as NO2) to K-per-kg(fuel) with NOx EI
             accf *= _as_np(flight[self.params.col_nox_ei])
 
@@ -280,9 +224,7 @@ class LocalACCFModel(
             accf *= _as_np(flight[self.params.col_fuel_burn])
 
         except KeyError as e:
-            raise ACCFStepError(
-                f"Unknown ACCF version for CH4: {self.params.accf_kwargs['accf_v']}"
-            ) from e
+            raise ACCFStepError(f"Missing flight column for CH4: {e}") from e
         return accf
 
     # ---- H2O: raw formula & compute ----
@@ -312,16 +254,11 @@ class LocalACCFModel(
         pv = _as_np(flight[self.params.col_potential_vorticity])
         accf = self.h2o_raw_formula(pv)
         try:
-            # Scaling with the version-specific or non-CO2 scaling divisor
-            accf /= self._divisor("H2O", self.params.scale_h2o)
-
             # Final conversion from K-per-kg(fuel) to K per segment
             accf *= _as_np(flight[self.params.col_fuel_burn])
 
         except KeyError as e:
-            raise ACCFStepError(
-                f"Unknown ACCF version for H2O: {self.params.accf_kwargs['accf_v']}"
-            ) from e
+            raise ACCFStepError(f"Missing flight column for H2O: {e}") from e
 
         return accf
 
@@ -344,11 +281,11 @@ class LocalACCFModel(
             ``FlightWithNonCO2Impact`` — flight with ``ATR_20_O3``,
             ``ATR_20_CH4`` and ``ATR_20_H2O`` columns in K per segment
             (P-ATR20 of that segment's emissions; NaN outside validity).
+            They are the output of the aCCF V1.0A regressions before the
+            non-CO2 scaling factor, which the GWP step applies.
             With ``accf_kwargs["PMO"]`` True (default) it also writes
             ``ATR_20_PMO`` = ``PMO_CH4_RF_RATIO`` (0.29) x ``ATR_20_CH4``
-            [K per segment], times the CH4 divisor over the PMO divisor
-            under a non-CO2 scaling with a PMO divisor of its own;
-            ``ATR_20_CH4`` itself excludes PMO.
+            [K per segment]; ``ATR_20_CH4`` itself excludes PMO.
 
         Raises:
             ACCFStepError: If the local regression evaluation fails.
@@ -385,7 +322,7 @@ class LocalACCFModel(
             flight["ATR_20_H2O"] = h2o
             if self.params.accf_kwargs["PMO"]:
                 # Primary-mode ozone, derived from the CH4 aCCF [K per segment]
-                flight["ATR_20_PMO"] = PMO_CH4_RF_RATIO * ch4 * self._pmo_factor()
+                flight["ATR_20_PMO"] = PMO_CH4_RF_RATIO * ch4
 
         except Exception as e:
             self.logger.exception("local ACCF evaluation failed")

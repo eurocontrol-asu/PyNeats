@@ -106,15 +106,14 @@ def with_non_co2_scaling(cfg: CfgT) -> CfgT:
     Each step's params dict is copied, so the runners' later updates of
     ``params`` do not change the caller's ``cfg``. ``non_co2_scaling`` is added
     to the params of the selected non-CO2 and climate-impact steps (when their
-    params have that field), and these params are built once with it, so that
-    an unknown scaling, a divisor not set yet or an unsupported backend stops
-    the run here instead of failing every flight.
+    params have that field; today the GWP step, which applies the factors), and
+    these params are built once with it, so that an unknown or incomplete
+    scaling stops the run here instead of failing every flight.
 
     Raises:
         ValueError: ``cfg.non_co2_scaling`` is unknown, or a step's params give
             another ``non_co2_scaling``.
-        ACCFStepError | OpenAirClimStepError | ClimateImpactStepError: The
-            selected step cannot run with this scaling.
+        ClimateImpactStepError: The scaling has a missing or invalid factor.
     """
     scaling = cfg.non_co2_scaling
     check_non_co2_scaling(scaling)

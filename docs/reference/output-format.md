@@ -340,4 +340,6 @@ efficiency and aircraft mass:
 - **Climate functions (aCCF v1.0A)**: `ATR_20_O3`, `ATR_20_CH4`,
   `ATR_20_H2O`, and `ATR_20_PMO` when PMO is on (default). `ATR_20_CH4`
   excludes PMO; `ATR_20_PMO` = 0.29 x `ATR_20_CH4`. Both are added into the
-  `CH4` climate-metrics entry.
+  `CH4` climate-metrics entry. These columns are the output of the aCCF
+  regressions before the non-CO2 scaling factor, which the climate metrics
+  step applies (so they do not depend on `non_co2_scaling`).

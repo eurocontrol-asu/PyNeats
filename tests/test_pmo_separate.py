@@ -202,8 +202,8 @@ def test_gwp_c_pmo_part_ratio_with_unit_efficacy() -> None:
     """With eps_PMO = 1.0: PMO part = 0.29 x 0.9754 x CH4 part (at H=20).
 
     0.9754 = (k_AGWP,PMO / k_AGWP,CH4) x (k_ATR,CH4 / k_ATR,PMO) / 1.04**2
-    with the same RF backward factor (0.492). A PMO falling back to an RF
-    backward factor of 1.0 would give about half of that.
+    with the same Method C non-CO2 scaling factor for CH4 and PMO
+    (1 / (35 x 0.492) under the default "accf_version" scaling).
     """
     gwp = _gwp()
     with_pmo = _species(
@@ -303,11 +303,6 @@ def test_open_airclim_stores_ch4_and_pmo_apart() -> None:
 @pytest.mark.parametrize(
     "override",
     [
-        {
-            "rf_backward_factor": {
-                k: v for k, v in RF_BACKWARD_FACTOR.items() if k != "PMO"
-            }
-        },
         {"efficacy": {k: v for k, v in EFFICACY.items() if k != "PMO"}},
         {
             "k_atr_from_rf": {
@@ -322,7 +317,7 @@ def test_open_airclim_stores_ch4_and_pmo_apart() -> None:
             }
         },
     ],
-    ids=["rf_backward", "efficacy", "k_atr", "k_agwp"],
+    ids=["efficacy", "k_atr", "k_agwp"],
 )
 def test_gwp_c_missing_pmo_factor_raises(override: dict[str, Any]) -> None:
     gwp = _gwp(**override)
@@ -334,9 +329,3 @@ def test_gwp_d_missing_pmo_efficacy_raises() -> None:
     gwp = _gwp(efficacy={k: v for k, v in EFFICACY.items() if k != "PMO"})
     with pytest.raises(ClimateImpactStepError, match="PMO"):
         gwp._compute_from_global_agwp(_global_flight(AGWP_CH4, AGWP_PMO))
-
-
-def test_missing_ch4_rf_backward_raises() -> None:
-    gwp = _gwp(rf_backward_factor={"O3": 0.508, "H2O": 0.52, "PMO": 0.492})
-    with pytest.raises(ClimateImpactStepError, match="CH4"):
-        gwp._eagwp_spec_Wm2yr("CH4", ATR_CH4_K)

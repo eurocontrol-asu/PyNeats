@@ -310,11 +310,13 @@ else:
 ACCFS_VERSIONS = Literal["V1.0A"]
 DEFAULT_ACCF_VERSION: Final[ACCFS_VERSIONS] = "V1.0A"  # The only aCCF version
 
-# Non-CO2 scaling of Methods C and D (see core/non_co2_scaling.py):
-# - "accf_version": Method C divides by ACCF_SCALE_*[accf_v] and by
-#   RF_BACKWARD_FACTOR, Method D applies no factor (results as before).
-# - "scaling_to_baseline_2026": one divisor per species and method, from
-#   SCALING_TO_BASELINE_2026_METHOD_C / _D in core/physics.py.
+# Non-CO2 scaling of Methods C and D: one multiplier per method and species,
+# applied in the GWP step (see core/non_co2_scaling.py; values in
+# core/physics.py):
+# - "accf_version": the scaling used before 2026 (aCCF V1.0A for Method C,
+#   OpenAirClim as it is for Method D).
+# - "scaling_to_baseline_2026": Method D aligned with Lee et al., Method C
+#   aligned with that Method D.
 NON_CO2_SCALINGS = Literal["accf_version", "scaling_to_baseline_2026"]
 DEFAULT_NON_CO2_SCALING: Final[NON_CO2_SCALINGS] = "accf_version"
 

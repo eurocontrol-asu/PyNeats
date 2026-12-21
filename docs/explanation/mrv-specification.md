@@ -260,21 +260,44 @@ The parameterisation of the climate functions is specified precisely in the requ
 - The alteration of the calorific value (`q_fuel`) will have an impact on the **SAC** (Schmidt-Appleman Criterion) computation in CoCiP.
 - It has been finally chosen **not to apply any humidity correction** to the ICON NWP data.
 - As specified in the requirement document, **aCCF version `v1.0A`** is used.
-- The non-CO₂ scaling is selected with `RunnerConfig.non_co2_scaling` (see
-  `pyneats.core.non_co2_scaling`):
-    - `"accf_version"` (default): Method C divides the raw aCCF regressions by
-      the `accf_v` scaling factors (v1.0A: O₃ 11, CH₄ 35, H₂O 3) and the ATR by
-      $RF_{Spec}^{Backward}$ (section 3.7); Method D applies no factor.
+- The non-CO₂ scaling is one multiplier $F_{Spec}$ per method and species
+  (O₃, CH₄, PMO, H₂O; contrails are not scaled). The climate metrics step
+  (section 3.7) applies it to the output of the climate model, the same way
+  for both methods: Method C $ATR^{Spec}(H_0) \cdot F_{Spec}$, Method D
+  $AGWP^{Spec}(H) \cdot F_{Spec}$. The climate functions themselves write the
+  model output without scaling (the `ATR_20_*` columns are the aCCF v1.0A
+  regressions, the `AGWP_*` attributes the OpenAirClim output). The scaling is
+  selected by name with `RunnerConfig.non_co2_scaling` (see
+  `pyneats.core.non_co2_scaling`; values in `pyneats.core.physics`):
+    - `"accf_version"` (default): the scaling used before 2026. Method C:
+      $F_{Spec} = 1 / (S_{Spec}^{aCCF} \cdot RF_{Spec}^{Backward})$, where
+      $S_{Spec}^{aCCF}$ is the aCCF v1.0A scaling factor (*Matthes et al., 2023*)
+      and $RF_{Spec}^{Backward}$ the RF backward calculation factor of aCCF
+      v1.0 and v1.0a (*Yin et al., 2023; Dietmüller et al., 2023*), which is
+      discounted because it is not consistent with the factors of *Dahlmann et
+      al. (2025)*. Method D: $F_{Spec} = 1$.
+
+        | Species | $S_{Spec}^{aCCF}$ | $RF_{Spec}^{Backward}$ | $F_{Spec}$ (Method C) | $F_{Spec}$ (Method D) |
+        |---|---|---|---|---|
+        | O₃ | 11 | 0.508 | 0.178955 | 1 |
+        | CH₄ | 35 | 0.492 | 0.058072 | 1 |
+        | PMO | 35 (CH₄ value: PMO is derived from the CH₄ aCCF) | 0.492 | 0.058072 | 1 |
+        | H₂O | 3 | 0.52 | 0.641026 | 1 |
+
     - `"scaling_to_baseline_2026"`: Method D is aligned with Lee et al. on a
       global inventory (D\*), then Method C with D\* on the MRV regional
-      perimeter (C\*). For Method C, one divisor per species replaces both the
-      `accf_v` factor and $RF_{Spec}^{Backward}$ (which is then 1). For Method
-      D, one divisor per species divides the OpenAirClim AGWP. O₃, CH₄, PMO
-      and H₂O each have a divisor; contrails are not scaled. In Method C,
-      PMO is 0.29 × the CH₄ ATR times the CH₄ divisor over the PMO divisor.
-      The divisors are in `SCALING_TO_BASELINE_2026_METHOD_C` / `_D`
-      (`pyneats.core.physics`). **The values are provisional.** A run with a
-      divisor that is not set stops at start-up.
+      perimeter (C\*). Method D: $F_{Spec}$ = (D to Lee et al.). Method C:
+      $F_{Spec}$ = `"accf_version"` factor × (C to D) × (D to Lee et al.).
+      **The values are provisional.**
+
+        | Species | D to Lee et al. | C to D | $F_{Spec}$ (Method C) | $F_{Spec}$ (Method D) |
+        |---|---|---|---|---|
+        | O₃ | 0.60 | 0.889056 | 0.095461 | 0.60 |
+        | CH₄ | 1.06 | 2.316996 | 0.142626 | 1.06 |
+        | PMO | 1.83 | 2.316996 | 0.246231 | 1.83 |
+        | H₂O | 2.38 | 1.480933 | 2.259372 | 2.38 |
+
+  A scaling with a missing factor stops the run at start-up.
 
 ### 3.7 Climate Metrics
 
@@ -322,7 +345,8 @@ The **EAGWP obtained for all non-contrails species** is obtained from aCCFs (v1.
 $$
 EAGWP_{Spec}(H) =
 \frac{K_{AGWP \leftarrow RF}^{Spec}(H)}{K_{ATR \leftarrow RF}^{Spec}(H_0)}
-\cdot \frac{\varepsilon_{Spec}^{2}}{RF_{Spec}^{Backward}}
+\cdot \varepsilon_{Spec}^{2}
+\cdot F_{Spec}
 \cdot ATR^{Spec}(H_0) \quad [W \cdot m^{-2} \cdot yr]
 $$
 
@@ -330,18 +354,10 @@ where:
 
 - $K_{AGWP \leftarrow RF}^{Spec}(H)$ is the conversion factor from *Dahlmann et al. (2025)* that converts RF from pulse emissions to $AGWP(H)$ (cf. below).
 - $K_{ATR \leftarrow RF}^{Spec}(H)$ is the conversion factor from *Dahlmann et al. (2025)* that converts RF from pulse emissions to $ATR(H)$ (cf. below). These conversion factors **include efficacy** for ATR calculation. It is therefore necessary to multiply the ATR values from the aCCFs with the efficacy to be consistent with the conversion factors. This translates into the **efficacy being squared** in the formula.
-- $ATR^{Spec}(H_0)$ is the output from the aCCF with a pulse scenario and no efficacy parameterisation.
-- $RF_{Spec}^{Backward}$ is the **RF backward calculation factor** used in aCCF v1.0 and v1.0a (*Yin et al., 2023; Dietmüller et al., 2023*) that needs to be **discounted** here as it is not consistent with factors from *Dahlmann et al. (2025)*:
+- $ATR^{Spec}(H_0)$ is the output of the aCCF regression with a pulse scenario, without scaling and without efficacy parameterisation.
+- $F_{Spec}$ is the Method C **non-CO₂ scaling factor** of the species (section 3.6). Under the default `"accf_version"` scaling it is $1 / (S_{Spec}^{aCCF} \cdot RF_{Spec}^{Backward})$: the aCCF v1.0A scaling and the discount of the RF backward calculation factor, which earlier versions applied in two separate steps.
 
-    | Species | $RF_{Spec}^{Backward}$ |
-    |---|---|
-    | H₂O | 0.52 |
-    | O₃ | 0.508 |
-    | CH₄ | 0.492 |
-    | PMO | 0.492 (CH₄ value: PMO is derived from the CH₄ aCCF) |
-
-    A species without an RF backward factor, an efficacy or a conversion factor is an error; there is no default of 1.
-    Under the `"scaling_to_baseline_2026"` non-CO₂ scaling (section 3.6), $RF_{Spec}^{Backward} = 1$.
+    A species without a non-CO₂ scaling factor, an efficacy or a conversion factor is an error; there is no default of 1.
 
 - $H_0 = 20$ is the reference horizon for pulse computation within CLIMaCCF.
 - $\varepsilon_{Spec}$ are the efficacies as defined in the specification document: CH₄ 1.04, O₃ 1.05, H₂O 1.0 and PMO 1.0 (the PMO value is the RSTS value, confirmed by the method owner on 2026-10-28). Values in `EFFICACY` in `pyneats.core.physics`.
