@@ -870,6 +870,10 @@ demonstrated error.
   1/`ACCF_SCALE_*['V1.0']`. That is documented intent (`physics.py:92-97`;
   `mrv-specification.md:310`) with at most 0.16 % rounding mismatch. It is not a discrepancy,
   and the coupling is now stated in a comment.
+  Update 2026-12-21: both are now historical inputs of one Method C multiplier,
+  `NON_CO2_FACTOR_ACCF_VERSION_METHOD_C` = 1 / (`ACCF_V10A_SCALE` x
+  `RF_BACKWARD_FACTOR`), applied in `gwp.py`; the `ATR_20_*` columns hold the
+  regressions without scaling.
 
 ## 9. Documentation and schema inconsistencies (reported, not edited)
 

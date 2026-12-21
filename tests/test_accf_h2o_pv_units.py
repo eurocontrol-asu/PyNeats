@@ -95,18 +95,15 @@ def test_raw_formula_keeps_nan() -> None:
 
 
 def test_compute_h2o_converts_flight_pv_from_si(model: LocalACCFModel) -> None:
-    """compute_h2o: K per segment = regression(|PV| in PVU) / scale * fuel_burn."""
+    """compute_h2o: K per segment = regression(|PV| in PVU) * fuel_burn."""
     pv_si = np.array([2e-6, -5e-6, 1e-7])
     fuel_burn = np.array([100.0, 50.0, 10.0])  # kg
     flight = _flight(pv_si, fuel_burn)
 
     got = model.compute_h2o(flight)
 
-    scale = model.params.scale_h2o[model.params.accf_kwargs["accf_v"]]
-    expected = (
-        (_H2O_CONST + _H2O_SLOPE_PER_PVU * np.abs(pv_si * 1e6)) / scale * fuel_burn
-    )
+    expected = (_H2O_CONST + _H2O_SLOPE_PER_PVU * np.abs(pv_si * 1e6)) * fuel_burn
     np.testing.assert_allclose(got, expected, rtol=1e-12)
     # Per kg of fuel the result is no longer the constant term alone
-    per_kg = got * scale / fuel_burn
+    per_kg = got / fuel_burn
     assert not np.allclose(per_kg, _H2O_CONST, rtol=1e-3, atol=0.0)

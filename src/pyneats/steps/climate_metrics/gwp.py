@@ -11,20 +11,19 @@ from dataclasses import dataclass
 from dataclasses import field
 from typing import Any
 from typing import Final
+from typing import Literal
 
 import pandas as pd
 
 from pyneats.core.neats_default_parameters import DEFAULT_ACCF_KWARGS
 from pyneats.core.neats_default_parameters import DEFAULT_NON_CO2_SCALING
 from pyneats.core.neats_default_parameters import MAX_NONCO2_CO2_RATIO
-from pyneats.core.non_co2_scaling import ACCF_VERSION_SCALING
-from pyneats.core.non_co2_scaling import check_non_co2_scaling
+from pyneats.core.non_co2_scaling import non_co2_scaling_factors
 from pyneats.core.physics import CO2_AGWP_COEFF_WM2YR_PER_KG
 from pyneats.core.physics import CONVERSION_FACTORS_AGWP_TO_RF
 from pyneats.core.physics import CONVERSION_FACTORS_ATR_TO_RF
 from pyneats.core.physics import EFFICACY
 from pyneats.core.physics import METRICS_HORIZONS
-from pyneats.core.physics import RF_BACKWARD_FACTOR
 from pyneats.core.physics import SECONDS_PER_YEAR
 from pyneats.core.physics import SURFACE_EARTH
 from pyneats.core.steps import BaseParams
@@ -84,17 +83,17 @@ class GWPParams(BaseParams):
     atr_ref_horizon: int = field(
         default_factory=lambda: DEFAULT_ACCF_KWARGS.get("time_horizon", 20)
     )
-    # Method C divisors, used under the "accf_version" non-CO2 scaling only
-    # (other scalings put all the Method C scaling in the aCCF step: 1.0 here)
-    rf_backward_factor: Mapping[str, float] = field(
-        default_factory=lambda: RF_BACKWARD_FACTOR
-    )
-    # Non-CO2 scaling (see pyneats.core.non_co2_scaling); set by the runners
+    # Name of the non-CO2 scaling; set by the runners from
+    # RunnerConfig.non_co2_scaling. It selects one multiplier per method and
+    # species (see pyneats.core.non_co2_scaling, values in core/physics.py):
+    #   Method C: ATR_20_<species> x factor; Method D: AGWP_<H>_<species> x factor
     non_co2_scaling: str = DEFAULT_NON_CO2_SCALING
 
     def __post_init__(self) -> None:
+        # Fails here, at construction, if the scaling is unknown or incomplete
         try:
-            check_non_co2_scaling(self.non_co2_scaling)
+            non_co2_scaling_factors(self.non_co2_scaling, "C")
+            non_co2_scaling_factors(self.non_co2_scaling, "D")
         except ValueError as e:
             raise ClimateImpactStepError(str(e)) from None
 
@@ -127,8 +126,7 @@ class GWPMetrics(
     def _factor(table: str, mapping: Mapping[str, float], species: str) -> float:
         """Return ``mapping[species]``; raise if the species has no entry.
 
-        A missing species used to fall back to 1.0, which silently mis-scales it
-        (for PMO without an RF backward factor, about 2x too large).
+        A missing species used to fall back to 1.0, which silently mis-scales it.
         """
         try:
             return float(mapping[species])
@@ -148,6 +146,18 @@ class GWPMetrics(
         if horizon not in mapping:
             raise ClimateImpactStepError(f"No {table} values for horizon H={horizon}")
         return self._factor(f"{table}[H={horizon}]", mapping[horizon], species)
+
+    def _non_co2_factor(self, method: Literal["C", "D"], species: str) -> float:
+        """Non-CO2 scaling factor (multiplier) of ``species`` for ``method``.
+
+        Method C: applied to ``ATR_20_<species>``; Method D: applied to
+        ``AGWP_<H>_<species>``. Selected by ``params.non_co2_scaling``.
+        """
+        return self._factor(
+            f"non-CO2 scaling factor (Method {method})",
+            non_co2_scaling_factors(self.params.non_co2_scaling, method),
+            species,
+        )
 
     # ---------- Helpers (Math) ----------
 
@@ -198,23 +208,18 @@ class GWPMetrics(
         }
 
     def _eagwp_spec_Wm2yr(self, species: str, atr_H0_K: float) -> dict[int, float]:
-        """Scales ATR(H0) [K] to EAGWP(H) [W·m⁻²·yr].
+        """Scales ATR(H0) [K] to EAGWP(H) [W·m⁻²·yr] (Method C).
 
-        EAGWP(H) = ATR(H0) * k_AGWP(H) / k_ATR(H0) / rf_backward * efficacy**2.
+        EAGWP(H) = ATR(H0) * factor * k_AGWP(H) / k_ATR(H0) * efficacy**2,
 
+        where ``ATR(H0)`` is the sum of the aCCF column ``ATR_20_<species>``
+        and ``factor`` is the Method C non-CO2 scaling factor of the species.
         Every factor is looked up for ``species`` itself (PMO has its own);
-        a missing entry raises ``ClimateImpactStepError``. ``rf_backward`` is
-        1.0 under a non-CO2 scaling other than "accf_version", whose Method C
-        divisor (applied in the aCCF step) replaces it.
+        a missing entry raises ``ClimateImpactStepError``.
         """
         eps_spec = self._factor("efficacy", self.params.efficacy, species)
         h_0 = self.params.atr_ref_horizon
-        if self.params.non_co2_scaling == ACCF_VERSION_SCALING:
-            rf_backward = self._factor(
-                "RF backward factor", self.params.rf_backward_factor, species
-            )
-        else:
-            rf_backward = 1.0
+        factor = self._non_co2_factor("C", species)
 
         k_atr_h_0 = self._conversion_factor(
             "k_ATR conversion factor", self.params.k_atr_from_rf, h_0, species
@@ -230,7 +235,7 @@ class GWPMetrics(
             # the conversion factors do include efficacy for ATR calculation
             # therefore need to multiply the ATR values from the aCCFs with the efficacy to be consistent with the conversion factors
             # this translates with the efficacy being square in the formula:
-            scale = (k_agwp / k_atr_h_0) / rf_backward * eps_spec**2
+            scale = factor * (k_agwp / k_atr_h_0) * eps_spec**2
             out[h] = scale * atr_H0_K
 
         return out
@@ -244,7 +249,7 @@ class GWPMetrics(
         Computations for Method C
         1. Sums 'ef' column for Contrails [J].
         2. Sums 'ATR_20_X' columns for Non-CO2 [K].
-        3. Applies conversion factors.
+        3. Applies the non-CO2 scaling factor and the conversion factors.
         4. If 'ATR_20_PMO' is present, converts it with the PMO factors and
            adds it into the CH4 entry.
 
@@ -329,8 +334,10 @@ class GWPMetrics(
         """
         Computations for Method D
         1. Reads 'AGWP_{h}_{spec}' directly from attributes [W m-2 yr].
-        2. Applies Efficacy.
-        3. Adds 'AGWP_{h}_PMO' x efficacy_PMO, when present, into CH4.
+        2. Applies the non-CO2 scaling factor and the efficacy (contrails:
+           efficacy only).
+        3. Adds 'AGWP_{h}_PMO' x factor_PMO x efficacy_PMO, when present,
+           into CH4.
         4. Divides by CO2 contribution (CO2eq).
 
         Each entry's values hold ``EAGWP_Wm2yr`` [W m-2 yr] and ``CO2eq_kg``
@@ -344,10 +351,12 @@ class GWPMetrics(
         eps_pmo = (
             self._factor("efficacy", self.params.efficacy, PMO) if has_pmo else 0.0
         )
+        factor_pmo = self._non_co2_factor("D", PMO) if has_pmo else 0.0
 
         # --- A. Non-CO2 Species (CH4 incl. PMO, O3, H2O) ---
         for sp in SPECIES:
             eps = self._factor("efficacy", self.params.efficacy, sp)
+            factor = self._non_co2_factor("D", sp)
             val_list = []
             for h in horizons:
                 # Key format: AGWP_20_CH4
@@ -356,11 +365,13 @@ class GWPMetrics(
                 # Default to 0.0 if specific horizon missing (or handle error)
                 raw_agwp = flight.attrs.get(attr_key, 0.0)
 
-                # Apply Efficacy
-                eagwp = raw_agwp * eps
+                # Apply the non-CO2 scaling factor and the efficacy
+                eagwp = raw_agwp * factor * eps
                 if sp == "CH4" and has_pmo:
-                    # PMO part with its own efficacy, added into CH4
-                    eagwp += flight.attrs.get(f"AGWP_{h}_{PMO}", 0.0) * eps_pmo
+                    # PMO part with its own factor and efficacy, added into CH4
+                    eagwp += (
+                        flight.attrs.get(f"AGWP_{h}_{PMO}", 0.0) * factor_pmo * eps_pmo
+                    )
 
                 # Convert to CO2eq
                 denom = self.params.agwp_coeff_wm2yr_per_kg[h]
@@ -418,6 +429,10 @@ class GWPMetrics(
                 either per-segment ATR columns (Method C) or flight-level AGWP
                 attrs (Method D).
 
+        In both methods the model output of O3, CH4, PMO and H2O is multiplied
+        by the non-CO2 scaling factor selected by ``params.non_co2_scaling``
+        (see ``pyneats.core.non_co2_scaling``).
+
         Returns:
             ``FlightWithClimateImpact`` — stores the final payload at
             ``flight.attrs["climate_impact"]`` with shape (units below)::
@@ -458,8 +473,8 @@ class GWPMetrics(
 
         Raises:
             ClimateImpactStepError: If ``total_co2`` is missing, if the input
-                view shape is inconsistent, if a species has no efficacy, RF
-                backward or conversion factor, or if the non-CO2/CO2 guardrail
+                view shape is inconsistent, if a species has no efficacy, non-CO2
+                scaling or conversion factor, or if the non-CO2/CO2 guardrail
                 trips.
             TypeError: If the input view type is neither segment-ATR nor
                 global-AGWP.

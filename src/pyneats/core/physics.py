@@ -35,22 +35,21 @@ CONVERSION_FACTORS_ATR_TO_RF : dict
     units not verified.
 EFFICACY : dict
     Efficacy values for different species (dimensionless).
-RF_BACKWARD_FACTOR : dict
-    Backward calculation factors for radiative forcing (divisors).
 PMO_CH4_RF_RATIO : float
     PMO / CH4 radiative-forcing ratio (dimensionless, 0.29).
-ACCF_SCALE_03 : Mapping[str, float]
-    Scaling factors for O3 ACCFs (divisors), keyed by aCCF version.
-ACCF_SCALE_CH4 : Mapping[str, float]
-    Scaling factors for CH4 ACCFs (divisors), keyed by aCCF version.
-ACCF_SCALE_H2O : Mapping[str, float]
-    Scaling factors for H2O ACCFs (divisors), keyed by aCCF version.
-SCALING_TO_BASELINE_2026_METHOD_C : Mapping[str, float | None]
-    Method C divisors of the "scaling_to_baseline_2026" non-CO2 scaling, keyed
-    by species (None = not set yet).
-SCALING_TO_BASELINE_2026_METHOD_D : Mapping[str, float | None]
-    Method D divisors of the "scaling_to_baseline_2026" non-CO2 scaling, keyed
-    by species (None = not set yet).
+ACCF_V10A_SCALE : Mapping[str, float]
+    aCCF V1.0A scaling (Matthes et al., 2023), keyed by species. Historical
+    input of NON_CO2_FACTOR_ACCF_VERSION_METHOD_C; not applied on its own.
+RF_BACKWARD_FACTOR : Mapping[str, float]
+    RF backward calculation factor, keyed by species. Historical input of
+    NON_CO2_FACTOR_ACCF_VERSION_METHOD_C; not applied on its own.
+NON_CO2_FACTOR_ACCF_VERSION_METHOD_C : Mapping[str, float]
+NON_CO2_FACTOR_ACCF_VERSION_METHOD_D : Mapping[str, float]
+NON_CO2_FACTOR_BASELINE_2026_METHOD_C : Mapping[str, float]
+NON_CO2_FACTOR_BASELINE_2026_METHOD_D : Mapping[str, float]
+    Non-CO2 scaling factors (multipliers), keyed by species (O3, CH4, PMO,
+    H2O), for the "accf_version" and "scaling_to_baseline_2026" scalings.
+    gwp.py multiplies the Method C ATR and the Method D AGWP by them.
 DEFAULT_PRESSURE_LEVELS_HPA : tuple of float
     Default pressure levels in hPa.
 """
@@ -69,12 +68,12 @@ __all__ = [
     "EFFICACY",
     "SOLAR_CONSTANT",
     "PVU_PER_SI",
-    "ACCF_SCALE_03",
-    "ACCF_SCALE_CH4",
-    "ACCF_SCALE_H2O",
-    "SCALING_TO_BASELINE_2026_METHOD_C",
-    "SCALING_TO_BASELINE_2026_METHOD_D",
+    "ACCF_V10A_SCALE",
     "RF_BACKWARD_FACTOR",
+    "NON_CO2_FACTOR_ACCF_VERSION_METHOD_C",
+    "NON_CO2_FACTOR_ACCF_VERSION_METHOD_D",
+    "NON_CO2_FACTOR_BASELINE_2026_METHOD_C",
+    "NON_CO2_FACTOR_BASELINE_2026_METHOD_D",
     "PMO_CH4_RF_RATIO",
 ]
 
@@ -106,7 +105,7 @@ CO2_AGWP_COEFF_WM2YR_PER_KG: Mapping[int, float] = {
 # New generic conversion factors to convert RF to AGWP or ATR
 # (Dahlmann et al., 2025) for Pulse 2025 scenario
 # Absolute units are not stated here and not verified. gwp.py uses only the ratio
-# k_AGWP(H) / k_ATR(H0), combined with efficacy**2 / RF_BACKWARD_FACTOR, to map
+# k_AGWP(H) / k_ATR(H0), combined with efficacy**2 x the non-CO2 factor, to map
 # ATR [K] to EAGWP [W m-2 yr], so that combined scale must carry W m-2 yr per K.
 CONVERSION_FACTORS_AGWP_TO_RF: Final[dict[int, dict[str, float]]] = {
     20: {"CH4": 10.6318, "O3": 1.0192, "H2O": 1.0192, "PMO": 10.6318},
@@ -133,45 +132,67 @@ EFFICACY: Final[dict[str, float]] = {
     "PMO": 1.0,
 }
 
-# Historical RF backward calculation factor implicitly used in
-# Dietmuller et al., 2023 and Yin et al., 2023
-# Not necessary anymore while using modern conversion factors from
-# Dahlmann et al., 2025
-# Therefore used here to discount accf output value before applying
-# conversion factors from Dahlmann et al., 2025
-# Used as a divisor in gwp.py. The values are approximately 1 over the scaling
-# factors of aCCF V1.0 (1/1.97 = 0.508, 1/2.03 = 0.493, 1/1.92 = 0.521; V1.0 is
-# no longer available in PyNEATS).
-# PMO has the CH4 value: in Method C its ATR is derived from the CH4 aCCF
-# (ATR_PMO = PMO_CH4_RF_RATIO x ATR_CH4), so it carries the same aCCF scaling.
-RF_BACKWARD_FACTOR: Final[dict[str, float]] = {
-    "CH4": 0.492,
-    "O3": 0.508,
-    "H2O": 0.52,
-    "PMO": 0.492,
-}
-
 # PMO / CH4 radiative-forcing ratio [dimensionless]: PMO RF = 0.29 x CH4 RF.
 # Source: CLIMaCCF (aCCF CH4 x 1.29 when PMO is on) and OpenAirClim
 # calc_ch4.py:217 (v0.13.0). local_accf.py uses it to write ATR_20_PMO.
 PMO_CH4_RF_RATIO: Final[float] = 0.29
 
-# aCCF scaling factors (Matthes et al., 2023), keyed by aCCF version (V1.0A only);
-# local_accf divides the aCCF output by them
-ACCF_SCALE_03: Final[Mapping[str, float]] = {"V1.0A": 11.0}
-ACCF_SCALE_CH4: Final[Mapping[str, float]] = {"V1.0A": 35.0}
-ACCF_SCALE_H2O: Final[Mapping[str, float]] = {"V1.0A": 3.0}
+# ---------------------------------------------------------------------------
+# Non-CO2 scaling factors of Methods C and D
+# ---------------------------------------------------------------------------
+# The GWP step (steps/climate_metrics/gwp.py) multiplies the output of the
+# climate model by one factor per species, the same way for both methods:
+#   Method C: ATR_20_<species>  (aCCF regression, local_accf.py)   x factor
+#   Method D: AGWP_<H>_<species> (OpenAirClim, open_airclim.py)    x factor
+# Contrails are not scaled. The table is chosen by name with
+# RunnerConfig.non_co2_scaling (see core/non_co2_scaling.py).
 
-# Non-CO2 scaling "scaling_to_baseline_2026" (DLR, 2026): Method D is aligned
-# with Lee et al. on a global inventory (D*), then Method C with D* on the MRV
-# regional perimeter (C*). O3, CH4, PMO and H2O each have a value; contrails
-# are not scaled.
+# --- "accf_version": the scaling of PyNEATS before 2026 (default) -----------
+# Method C used two divisors, in two steps. They are no longer applied one by
+# one; they are kept here to show where the factor comes from:
+# - ACCF_V10A_SCALE: aCCF V1.0A scaling (Matthes et al., 2023), which
+#   local_accf.py applied to the regression. PMO is derived from the CH4 aCCF
+#   (ATR_PMO = PMO_CH4_RF_RATIO x ATR_CH4), so it has the CH4 value.
+# - RF_BACKWARD_FACTOR: RF backward calculation factor implicitly used in
+#   Dietmuller et al., 2023 and Yin et al., 2023, which gwp.py applied before
+#   the conversion factors of Dahlmann et al., 2025. About 1 over the scaling
+#   of aCCF V1.0 (1/1.97 = 0.508, 1/2.03 = 0.493, 1/1.92 = 0.521).
+ACCF_V10A_SCALE: Final[Mapping[str, float]] = {
+    "O3": 11.0,
+    "CH4": 35.0,
+    "PMO": 35.0,
+    "H2O": 3.0,
+}
+RF_BACKWARD_FACTOR: Final[Mapping[str, float]] = {
+    "O3": 0.508,
+    "CH4": 0.492,
+    "PMO": 0.492,
+    "H2O": 0.52,
+}
+# Method C factor = 1 / (ACCF_V10A_SCALE x RF_BACKWARD_FACTOR):
+#   O3  1 / (11 x 0.508) = 0.178955
+#   CH4 1 / (35 x 0.492) = 0.058072
+#   PMO 1 / (35 x 0.492) = 0.058072
+#   H2O 1 / ( 3 x 0.52 ) = 0.641026
+NON_CO2_FACTOR_ACCF_VERSION_METHOD_C: Final[Mapping[str, float]] = {
+    sp: 1.0 / (scale * RF_BACKWARD_FACTOR[sp]) for sp, scale in ACCF_V10A_SCALE.items()
+}
+# Method D: the OpenAirClim output was used as it is.
+NON_CO2_FACTOR_ACCF_VERSION_METHOD_D: Final[Mapping[str, float]] = {
+    "O3": 1.0,
+    "CH4": 1.0,
+    "PMO": 1.0,
+    "H2O": 1.0,
+}
+
+# --- "scaling_to_baseline_2026" (DLR, 2026) ---------------------------------
+# Method D is aligned with Lee et al. on a global inventory (D*), then Method C
+# with D* on the MRV regional perimeter (C*).
 #
-# PROVISIONAL inputs, not for results (given by Philippe, 2026-11-27). Both
-# are multipliers:
+# PROVISIONAL inputs, not for results (given by Philippe, 2026-11-27):
 # - D to Lee et al.: multiplier of the OpenAirClim output, from Bruder et al.
 # - C to D: Method D / Method C on a sample, both with the "accf_version"
-#   scaling (aCCF V1.0A). The CH4 value is also used for PMO.
+#   scaling. The CH4 value is also used for PMO.
 _BASELINE_2026_D_TO_LEE: Final[Mapping[str, float]] = {
     "O3": 0.60,
     "CH4": 1.06,
@@ -184,32 +205,20 @@ _BASELINE_2026_C_TO_D: Final[Mapping[str, float]] = {
     "PMO": 2.316996,
     "H2O": 1.480933,
 }
-# What Method C divides by under the "accf_version" scaling with aCCF V1.0A:
-# ACCF_SCALE_*["V1.0A"] x RF_BACKWARD_FACTOR (O3 5.588, CH4 and PMO 17.22,
-# H2O 1.56). PMO carries the CH4 aCCF scale (ATR_PMO = 0.29 x ATR_CH4).
-_ACCF_V10A_DIVISOR: Final[Mapping[str, float]] = {
-    "O3": ACCF_SCALE_03["V1.0A"] * RF_BACKWARD_FACTOR["O3"],
-    "CH4": ACCF_SCALE_CH4["V1.0A"] * RF_BACKWARD_FACTOR["CH4"],
-    "PMO": ACCF_SCALE_CH4["V1.0A"] * RF_BACKWARD_FACTOR["PMO"],
-    "H2O": ACCF_SCALE_H2O["V1.0A"] * RF_BACKWARD_FACTOR["H2O"],
-}
-
-# The values the code applies. All are divisors, keyed by species. A table
-# without a "PMO" entry uses the CH4 value for PMO (core/non_co2_scaling.py).
-# None = value not given yet: a run with this scaling stops at start-up.
-# - Method C: divisor of the raw aCCF regression. It replaces both
-#   ACCF_SCALE_*[accf_v] (local_accf.py) and RF_BACKWARD_FACTOR (gwp.py), which
-#   is 1.0 under this scaling: C* = C x (C to D) x (D to Lee et al.), so the
-#   divisor is the "accf_version" one over these two multipliers. The PMO
-#   divisor sets ATR_PMO = 0.29 x ATR_CH4 x (CH4 divisor / PMO divisor).
-# - Method D: divisor of the OpenAirClim AGWP (open_airclim.py), 1 over the
-#   multiplier; the "accf_version" scaling applies none.
-SCALING_TO_BASELINE_2026_METHOD_C: Final[Mapping[str, float | None]] = {
-    sp: _ACCF_V10A_DIVISOR[sp] / (_BASELINE_2026_C_TO_D[sp] * m)
-    for sp, m in _BASELINE_2026_D_TO_LEE.items()
-}
-SCALING_TO_BASELINE_2026_METHOD_D: Final[Mapping[str, float | None]] = {
-    sp: 1.0 / m for sp, m in _BASELINE_2026_D_TO_LEE.items()
+# Method D factor = D to Lee et al.: O3 0.60, CH4 1.06, PMO 1.83, H2O 2.38
+NON_CO2_FACTOR_BASELINE_2026_METHOD_D: Final[Mapping[str, float]] = dict(
+    _BASELINE_2026_D_TO_LEE
+)
+# Method C factor = "accf_version" factor x (C to D) x (D to Lee et al.):
+#   O3  0.178955 x 0.889056 x 0.60 = 0.095461
+#   CH4 0.058072 x 2.316996 x 1.06 = 0.142626
+#   PMO 0.058072 x 2.316996 x 1.83 = 0.246231
+#   H2O 0.641026 x 1.480933 x 2.38 = 2.259372
+NON_CO2_FACTOR_BASELINE_2026_METHOD_C: Final[Mapping[str, float]] = {
+    sp: NON_CO2_FACTOR_ACCF_VERSION_METHOD_C[sp]
+    * _BASELINE_2026_C_TO_D[sp]
+    * _BASELINE_2026_D_TO_LEE[sp]
+    for sp in ACCF_V10A_SCALE
 }
 
 # Pressure levels in hPa

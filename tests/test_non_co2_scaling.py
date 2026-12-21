@@ -1,14 +1,17 @@
 """Tests for the non-CO2 scaling of Methods C and D (``RunnerConfig.non_co2_scaling``).
 
-``"accf_version"`` (default) must give the results of before the option
-existed. ``"scaling_to_baseline_2026"`` replaces, for Method C, both
-``ACCF_SCALE_*[accf_v]`` and ``RF_BACKWARD_FACTOR`` with one divisor, and
-divides the Method D (OpenAirClim) AGWP. The tests that need values patch
-test divisors in, so they do not depend on the values of core/physics.py.
+A scaling is one multiplier per method and species. The GWP step applies it:
+Method C ``ATR_20_<species> x factor``, Method D ``AGWP_<H>_<species> x factor``.
+The climate steps write the model output without scaling.
+
+``"accf_version"`` (default) must give the results of before the factors were
+multipliers: Method C divided the aCCF by ``ACCF_V10A_SCALE`` (aCCF step) and by
+``RF_BACKWARD_FACTOR`` (GWP step); Method D applied nothing.
 """
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -18,114 +21,141 @@ from pycontrails import Flight
 
 from pyneats.core import non_co2_scaling
 from pyneats.core import physics
-from pyneats.core.non_co2_scaling import non_co2_scaling_divisors
-from pyneats.core.physics import ACCF_SCALE_03
-from pyneats.core.physics import ACCF_SCALE_CH4
-from pyneats.core.physics import ACCF_SCALE_H2O
+from pyneats.core.non_co2_scaling import NON_CO2_SCALED_SPECIES
+from pyneats.core.non_co2_scaling import non_co2_scaling_factors
+from pyneats.core.physics import ACCF_V10A_SCALE
+from pyneats.core.physics import CO2_AGWP_COEFF_WM2YR_PER_KG
+from pyneats.core.physics import CONVERSION_FACTORS_AGWP_TO_RF
+from pyneats.core.physics import CONVERSION_FACTORS_ATR_TO_RF
+from pyneats.core.physics import EFFICACY
 from pyneats.core.physics import RF_BACKWARD_FACTOR
 from pyneats.runners.flight import RunnerConfig
 from pyneats.runners.flight import with_non_co2_scaling
 from pyneats.steps.climate_functions.local_accf import LocalACCFModel
 from pyneats.steps.climate_functions.local_accf import LocalACCFParams
+from pyneats.steps.climate_functions.open_airclim import OpenAirClimParams
 from pyneats.steps.climate_functions.open_airclim import _agwp_attrs
 from pyneats.steps.climate_functions.protocol import ACCFStepError
 from pyneats.steps.climate_metrics.gwp import GWPMetrics
 from pyneats.steps.climate_metrics.gwp import GWPParams
+from pyneats.steps.climate_metrics.protocol import ClimateImpactStepError
 
 
+LEGACY = "accf_version"
 NEW = "scaling_to_baseline_2026"
-C_DIVISORS = {"O3": 4.0, "CH4": 20.0, "H2O": 1.5}
-D_DIVISORS = {"O3": 1.25, "CH4": 0.8, "H2O": 2.0}
+SPECIES = ("O3", "CH4", "PMO", "H2O")
+HORIZONS = (20, 50, 100)
+C_FACTORS = {"O3": 0.25, "CH4": 0.05, "PMO": 0.125, "H2O": 2.0}
+D_FACTORS = {"O3": 0.8, "CH4": 1.25, "PMO": 2.0, "H2O": 0.5}
 
 
 @pytest.fixture()
-def divisors_set(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give the "scaling_to_baseline_2026" scaling test divisors."""
-    monkeypatch.setitem(
-        non_co2_scaling._DIVISORS, NEW, {"C": C_DIVISORS, "D": D_DIVISORS}
+def factors_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the "scaling_to_baseline_2026" scaling test factors."""
+    monkeypatch.setitem(non_co2_scaling._FACTORS, NEW, {"C": C_FACTORS, "D": D_FACTORS})
+
+
+# ---------------------------------------------------------------------------
+# Tables (core/physics.py) and resolver
+# ---------------------------------------------------------------------------
+
+
+def test_scaled_species() -> None:
+    assert NON_CO2_SCALED_SPECIES == SPECIES
+
+
+def test_historical_inputs_are_unchanged() -> None:
+    """The values the code divided by before the factors were multipliers."""
+    assert ACCF_V10A_SCALE == {"O3": 11.0, "CH4": 35.0, "PMO": 35.0, "H2O": 3.0}
+    assert RF_BACKWARD_FACTOR == {"O3": 0.508, "CH4": 0.492, "PMO": 0.492, "H2O": 0.52}
+
+
+@pytest.mark.parametrize(
+    ("species", "value"),
+    [("O3", 0.178955), ("CH4", 0.058072), ("PMO", 0.058072), ("H2O", 0.641026)],
+)
+def test_accf_version_method_c_factor(species: str, value: float) -> None:
+    """factor = 1 / (aCCF V1.0A scaling x RF backward factor); values as in physics.py."""
+    factor = non_co2_scaling_factors(LEGACY, "C")[species]
+    assert factor == 1.0 / (ACCF_V10A_SCALE[species] * RF_BACKWARD_FACTOR[species])
+    assert factor == pytest.approx(value, abs=5e-7)
+
+
+def test_accf_version_method_d_factor_is_one() -> None:
+    assert non_co2_scaling_factors(LEGACY, "D") == dict.fromkeys(SPECIES, 1.0)
+
+
+def test_baseline_2026_method_d_factor_is_d_to_lee() -> None:
+    assert non_co2_scaling_factors(NEW, "D") == dict(physics._BASELINE_2026_D_TO_LEE)
+
+
+@pytest.mark.parametrize(
+    ("species", "value"),
+    [("O3", 0.095461), ("CH4", 0.142626), ("PMO", 0.246231), ("H2O", 2.259372)],
+)
+def test_baseline_2026_method_c_factor(species: str, value: float) -> None:
+    """C* = C x (C to D) x (D to Lee et al.); values as in physics.py."""
+    factor = non_co2_scaling_factors(NEW, "C")[species]
+    legacy = non_co2_scaling_factors(LEGACY, "C")[species]
+    assert factor == pytest.approx(
+        legacy
+        * physics._BASELINE_2026_C_TO_D[species]
+        * physics._BASELINE_2026_D_TO_LEE[species],
+        rel=1e-15,
     )
+    assert factor == pytest.approx(value, abs=5e-7)
 
 
-# ---------------------------------------------------------------------------
-# Resolver
-# ---------------------------------------------------------------------------
-
-
-def test_accf_version_has_no_divisors() -> None:
-    assert non_co2_scaling_divisors("accf_version", "C") is None
-    assert non_co2_scaling_divisors("accf_version", "D") is None
+def test_baseline_2026_method_c_equals_previous_divisor() -> None:
+    """Same number as the divisor table this scaling used before (1 / divisor)."""
+    for sp in SPECIES:
+        divisor = (ACCF_V10A_SCALE[sp] * RF_BACKWARD_FACTOR[sp]) / (
+            physics._BASELINE_2026_C_TO_D[sp] * physics._BASELINE_2026_D_TO_LEE[sp]
+        )
+        assert non_co2_scaling_factors(NEW, "C")[sp] == pytest.approx(
+            1.0 / divisor, rel=1e-15
+        )
 
 
 def test_unknown_scaling_raises() -> None:
     with pytest.raises(ValueError, match="Unknown non-CO2 scaling"):
-        non_co2_scaling_divisors("V1.0B", "C")
-
-
-@pytest.fixture()
-def divisors_not_set(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give the "scaling_to_baseline_2026" scaling divisors that are not set."""
-    not_set = dict.fromkeys(("O3", "CH4", "H2O"))
-    monkeypatch.setitem(non_co2_scaling._DIVISORS, NEW, {"C": not_set, "D": not_set})
+        non_co2_scaling_factors("V1.0B", "C")
 
 
 @pytest.mark.parametrize("method", ["C", "D"])
-def test_placeholders_raise(divisors_not_set: None, method: str) -> None:
-    """A divisor that is not set (None): the scaling cannot be used."""
-    with pytest.raises(ValueError, match=r"no Method .* divisor yet"):
-        non_co2_scaling_divisors(NEW, method)  # type: ignore[arg-type]
+@pytest.mark.parametrize("missing", SPECIES)
+def test_missing_factor_raises(
+    monkeypatch: pytest.MonkeyPatch, method: str, missing: str
+) -> None:
+    table = {sp: 1.0 for sp in SPECIES if sp != missing}
+    monkeypatch.setitem(non_co2_scaling._FACTORS, NEW, {"C": table, "D": table})
+    with pytest.raises(
+        ValueError, match=rf"no Method {method} factor for \['{missing}'\]"
+    ):
+        non_co2_scaling_factors(NEW, method)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("method", ["C", "D"])
-def test_values_resolve(method: str) -> None:
-    """The values of core/physics.py resolve, PMO with a divisor of its own."""
-    divisors = non_co2_scaling_divisors(NEW, method)  # type: ignore[arg-type]
-    assert divisors is not None
-    assert set(divisors) == {"O3", "CH4", "PMO", "H2O"}
-    assert all(v > 0.0 for v in divisors.values())
-    assert divisors["PMO"] != divisors["CH4"]
-
-
-def test_method_c_divisors_combine_the_two_steps() -> None:
-    """C* = C x (C to D) x (D to Lee et al.), from the "accf_version" divisor."""
-    c = non_co2_scaling_divisors(NEW, "C")
-    d = non_co2_scaling_divisors(NEW, "D")
-    assert c is not None and d is not None
-    scale = {"O3": ACCF_SCALE_03, "CH4": ACCF_SCALE_CH4, "PMO": ACCF_SCALE_CH4}
-    scale["H2O"] = ACCF_SCALE_H2O
-    for sp, c_to_d in physics._BASELINE_2026_C_TO_D.items():
-        legacy = scale[sp]["V1.0A"] * RF_BACKWARD_FACTOR[sp]
-        assert legacy / c[sp] == pytest.approx(c_to_d / d[sp], rel=1e-12)
-
-
-def test_divisors_pmo_uses_ch4(divisors_set: None) -> None:
-    assert non_co2_scaling_divisors(NEW, "C") == {**C_DIVISORS, "PMO": 20.0}
-    assert non_co2_scaling_divisors(NEW, "D") == {**D_DIVISORS, "PMO": 0.8}
-
-
-def test_divisors_own_pmo_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(
-        non_co2_scaling._DIVISORS,
-        NEW,
-        {"C": C_DIVISORS, "D": {**D_DIVISORS, "PMO": 0.5}},
-    )
-    assert non_co2_scaling_divisors(NEW, "D") == {**D_DIVISORS, "PMO": 0.5}
-
-
-@pytest.mark.parametrize("bad", [0.0, -1.0, float("nan")])
-def test_non_positive_divisor_raises(
+@pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf")])
+def test_non_positive_factor_raises(
     monkeypatch: pytest.MonkeyPatch, bad: float
 ) -> None:
     monkeypatch.setitem(
-        non_co2_scaling._DIVISORS,
-        NEW,
-        {"C": {**C_DIVISORS, "O3": bad}, "D": D_DIVISORS},
+        non_co2_scaling._FACTORS, NEW, {"C": {**C_FACTORS, "O3": bad}, "D": D_FACTORS}
     )
     with pytest.raises(ValueError, match="must be positive"):
-        non_co2_scaling_divisors(NEW, "C")
+        non_co2_scaling_factors(NEW, "C")
+
+
+def test_every_scaling_resolves_for_both_methods() -> None:
+    assert set(non_co2_scaling._FACTORS) == {LEGACY, NEW}
+    for scaling in non_co2_scaling._FACTORS:
+        for method in ("C", "D"):
+            factors = non_co2_scaling_factors(scaling, method)  # type: ignore[arg-type]
+            assert set(factors) == set(SPECIES)
 
 
 # ---------------------------------------------------------------------------
-# Method C: local_accf
+# Climate steps write the model output without scaling
 # ---------------------------------------------------------------------------
 
 
@@ -153,88 +183,30 @@ def _flight(n: int = 3) -> Flight:
     return Flight(df)
 
 
-@pytest.mark.parametrize(
-    ("compute", "param", "table"),
-    [
-        ("compute_o3", "scale_o3", ACCF_SCALE_03),
-        ("compute_ch4", "scale_ch4", ACCF_SCALE_CH4),
-        ("compute_h2o", "scale_h2o", ACCF_SCALE_H2O),
-    ],
-)
-def test_local_accf_accf_version_divides_by_version_scale(
-    compute: str, param: str, table: dict[str, float]
-) -> None:
-    """Default scaling: the raw regression divided by the V1.0A factor."""
+def test_local_accf_writes_the_regression_without_scaling() -> None:
+    """K per segment = regression x NOx EI x fuel burn (H2O: x fuel burn)."""
     flight = _flight()
-    got = getattr(_model(), compute)(flight)
-    raw = getattr(_model(**{param: {"V1.0A": 1.0}}), compute)(flight)
-    assert np.any(raw != 0.0)
-    np.testing.assert_allclose(got * table["V1.0A"], raw, rtol=1e-12, atol=0.0)
+    m = _model()
+    t, gp = np.full(3, 220.0), np.full(3, 105000.0)
+    o3 = np.maximum(m.o3_raw_formula(t, gp), 0.0) * 0.015 * 40.0
+    h2o = m.h2o_raw_formula(np.full(3, 2e-6)) * 40.0
+    assert np.all(o3 > 0.0)
+    np.testing.assert_allclose(m.compute_o3(flight), o3, rtol=1e-15, atol=0.0)
+    np.testing.assert_allclose(m.compute_h2o(flight), h2o, rtol=1e-15, atol=0.0)
+    ch4 = m.compute_ch4(flight)
+    assert np.all(ch4 < 0.0)
+    # CH4 regression value x NOx EI x fuel burn, back to the regression
+    per_kg_nox = ch4 / (0.015 * 40.0)
+    assert np.all(per_kg_nox > -1e-11) and np.all(per_kg_nox < -1e-14)
 
 
-@pytest.mark.parametrize(
-    ("compute", "species", "table"),
-    [
-        ("compute_o3", "O3", ACCF_SCALE_03),
-        ("compute_ch4", "CH4", ACCF_SCALE_CH4),
-        ("compute_h2o", "H2O", ACCF_SCALE_H2O),
-    ],
-)
-def test_local_accf_new_scaling_replaces_version_scale(
-    divisors_set: None, compute: str, species: str, table: dict[str, float]
-) -> None:
-    """The new divisor replaces ACCF_SCALE[V1.0A]; it is not applied on top."""
-    flight = _flight()
-    legacy = getattr(_model(), compute)(flight)
-    new = getattr(_model(non_co2_scaling=NEW), compute)(flight)
-    np.testing.assert_allclose(
-        new, legacy * table["V1.0A"] / C_DIVISORS[species], rtol=1e-12, atol=0.0
-    )
+def test_climate_steps_have_no_scaling_param() -> None:
+    for params_cls in (LocalACCFParams, OpenAirClimParams):
+        assert "non_co2_scaling" not in params_cls.__dataclass_fields__
+    for name in ("scale_o3", "scale_ch4", "scale_h2o"):
+        assert name not in LocalACCFParams.__dataclass_fields__
+    assert "rf_backward_factor" not in GWPParams.__dataclass_fields__
 
-
-def test_local_accf_params_reject_placeholders(divisors_not_set: None) -> None:
-    with pytest.raises(ACCFStepError, match="no Method C divisor yet"):
-        LocalACCFParams(non_co2_scaling=NEW)
-
-
-@pytest.mark.parametrize(
-    ("divisors", "factor"),
-    [
-        (C_DIVISORS, 1.0),  # no PMO divisor: PMO uses the CH4 one
-        ({**C_DIVISORS, "PMO": 8.0}, 20.0 / 8.0),
-    ],
-)
-def test_local_accf_pmo_factor(
-    monkeypatch: pytest.MonkeyPatch, divisors: dict[str, float], factor: float
-) -> None:
-    """PMO is 0.29 x CH4, scaled by its own divisor when it has one."""
-    assert _model()._pmo_factor() == 1.0
-    monkeypatch.setitem(
-        non_co2_scaling._DIVISORS, NEW, {"C": divisors, "D": D_DIVISORS}
-    )
-    assert _model(non_co2_scaling=NEW)._pmo_factor() == pytest.approx(factor)
-
-
-# ---------------------------------------------------------------------------
-# Method C: gwp (RF backward factor)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("species", ["O3", "CH4", "PMO", "H2O"])
-def test_gwp_rf_backward_is_one_under_new_scaling(species: str) -> None:
-    legacy = GWPMetrics(params=GWPParams())._eagwp_spec_Wm2yr(species, 1e-12)
-    new = GWPMetrics(params=GWPParams(non_co2_scaling=NEW))._eagwp_spec_Wm2yr(
-        species, 1e-12
-    )
-    for h, value in legacy.items():
-        assert new[h] == pytest.approx(
-            value * RF_BACKWARD_FACTOR[species], rel=1e-12, abs=0.0
-        )
-
-
-# ---------------------------------------------------------------------------
-# Method D: open_airclim AGWP attributes
-# ---------------------------------------------------------------------------
 
 _RESULTS = {
     h: {
@@ -244,33 +216,149 @@ _RESULTS = {
         "H2O": 3e-15 * h,
         "cont": 5e-14 * h,
     }
-    for h in (20, 50, 100)
+    for h in HORIZONS
 }
 
 
-def test_agwp_attrs_accf_version_unchanged() -> None:
-    attrs = _agwp_attrs(_RESULTS, (20, 50, 100), None)
+def test_agwp_attrs_are_the_openairclim_output() -> None:
+    attrs = _agwp_attrs(_RESULTS, HORIZONS)
     for h, by_sp in _RESULTS.items():
-        for sp in ("O3", "CH4", "PMO", "H2O"):
+        for sp in SPECIES:
             assert attrs[f"AGWP_{h}_{sp}"] == by_sp[sp]
         assert attrs[f"AGWP_{h}_CONT"] == by_sp["cont"]
 
 
-def test_agwp_attrs_divided_except_contrails(divisors_set: None) -> None:
-    divisors = non_co2_scaling_divisors(NEW, "D")
-    attrs = _agwp_attrs(_RESULTS, (20, 50, 100), divisors)
-    assert divisors is not None
-    for h, by_sp in _RESULTS.items():
-        for sp in ("O3", "CH4", "PMO", "H2O"):
-            assert attrs[f"AGWP_{h}_{sp}"] == pytest.approx(
-                by_sp[sp] / divisors[sp], rel=1e-12, abs=0.0
-            )
-        assert attrs[f"AGWP_{h}_CONT"] == by_sp["cont"]
-
-
 def test_agwp_attrs_follow_horizons() -> None:
-    attrs = _agwp_attrs(_RESULTS, (20,), None)
-    assert set(attrs) == {f"AGWP_20_{sp}" for sp in ("O3", "CH4", "PMO", "H2O", "CONT")}
+    attrs = _agwp_attrs(_RESULTS, (20,))
+    assert set(attrs) == {f"AGWP_20_{sp}" for sp in (*SPECIES, "CONT")}
+
+
+# ---------------------------------------------------------------------------
+# GWP step: Method C, ATR x factor
+# ---------------------------------------------------------------------------
+
+ATR_RAW_K = {"O3": 3.3e-10, "CH4": -7.0e-10, "PMO": -2.03e-10, "H2O": 9.0e-12}
+
+
+def _gwp(scaling: str = LEGACY) -> GWPMetrics:
+    m = GWPMetrics.__new__(GWPMetrics)
+    m.params = GWPParams(non_co2_scaling=scaling)
+    m.logger = MagicMock()
+    return m
+
+
+def _old_method_c_eagwp(species: str, atr_raw: float, h: int) -> float:
+    """EAGWP as computed before: aCCF / ACCF scale, then / RF backward in gwp."""
+    atr = atr_raw / ACCF_V10A_SCALE[species]
+    k = (
+        CONVERSION_FACTORS_AGWP_TO_RF[h][species]
+        / CONVERSION_FACTORS_ATR_TO_RF[20][species]
+    )
+    return k / RF_BACKWARD_FACTOR[species] * EFFICACY[species] ** 2 * atr
+
+
+@pytest.mark.parametrize("species", SPECIES)
+def test_gwp_c_accf_version_reproduces_previous_chain(species: str) -> None:
+    """Default scaling: same EAGWP as the two historical divisions (to rounding)."""
+    got = _gwp()._eagwp_spec_Wm2yr(species, ATR_RAW_K[species])
+    for h in HORIZONS:
+        assert got[h] == pytest.approx(
+            _old_method_c_eagwp(species, ATR_RAW_K[species], h), rel=1e-14, abs=0.0
+        )
+
+
+@pytest.mark.parametrize("species", SPECIES)
+def test_gwp_c_factor_replaces_the_previous_one(
+    factors_set: None, species: str
+) -> None:
+    """Another scaling: EAGWP in the ratio of the factors, nothing on top."""
+    legacy = _gwp()._eagwp_spec_Wm2yr(species, ATR_RAW_K[species])
+    new = _gwp(NEW)._eagwp_spec_Wm2yr(species, ATR_RAW_K[species])
+    ratio = C_FACTORS[species] / non_co2_scaling_factors(LEGACY, "C")[species]
+    for h in HORIZONS:
+        assert new[h] == pytest.approx(legacy[h] * ratio, rel=1e-14, abs=0.0)
+
+
+def test_gwp_c_segment_sum_then_factor() -> None:
+    """Sum of unscaled segments x factor = sum of segments scaled one by one."""
+    rng = np.random.default_rng(0)
+    seg = rng.uniform(1e-13, 5e-12, 400)
+    old = _old_method_c_eagwp("O3", 1.0, 100) * float(np.sum(seg / 1.0))
+    got = _gwp()._eagwp_spec_Wm2yr("O3", float(seg.sum()))[100]
+    assert got == pytest.approx(old, rel=1e-13, abs=0.0)
+
+
+# ---------------------------------------------------------------------------
+# GWP step: Method D, AGWP x factor
+# ---------------------------------------------------------------------------
+
+
+def _global_flight() -> SimpleNamespace:
+    return SimpleNamespace(attrs=_agwp_attrs(_RESULTS, HORIZONS))
+
+
+def _by_species(
+    results: list[dict[str, object]],
+) -> dict[str, dict[int, dict[str, float]]]:
+    return {
+        e["species"]: {v["horizon"]: v for v in e["value"]}  # type: ignore[index,union-attr,misc]
+        for e in results
+    }
+
+
+def test_gwp_d_accf_version_is_the_openairclim_agwp() -> None:
+    """Default scaling (factor 1): AGWP x efficacy, as before."""
+    out = _by_species(_gwp()._compute_from_global_agwp(_global_flight()))  # type: ignore[arg-type]
+    for h in HORIZONS:
+        r = _RESULTS[h]
+        assert out["O3"][h]["EAGWP_Wm2yr"] == r["O3"] * EFFICACY["O3"]
+        assert out["H2O"][h]["EAGWP_Wm2yr"] == r["H2O"] * EFFICACY["H2O"]
+        assert out["CH4"][h]["EAGWP_Wm2yr"] == (
+            r["CH4"] * EFFICACY["CH4"] + r["PMO"] * EFFICACY["PMO"]
+        )
+        assert out["Contrails"][h]["EAGWP_Wm2yr"] == r["cont"] * EFFICACY["Contrails"]
+
+
+def test_gwp_d_factor_applies_to_species_not_contrails(factors_set: None) -> None:
+    out = _by_species(_gwp(NEW)._compute_from_global_agwp(_global_flight()))  # type: ignore[arg-type]
+    for h in HORIZONS:
+        r = _RESULTS[h]
+        for sp in ("O3", "H2O"):
+            assert out[sp][h]["EAGWP_Wm2yr"] == pytest.approx(
+                r[sp] * D_FACTORS[sp] * EFFICACY[sp], rel=1e-14, abs=0.0
+            )
+        ch4 = (
+            r["CH4"] * D_FACTORS["CH4"] * EFFICACY["CH4"]
+            + r["PMO"] * D_FACTORS["PMO"] * EFFICACY["PMO"]
+        )
+        assert out["CH4"][h]["EAGWP_Wm2yr"] == pytest.approx(ch4, rel=1e-14, abs=0.0)
+        assert out["CH4"][h]["CO2eq_kg"] == pytest.approx(
+            ch4 / CO2_AGWP_COEFF_WM2YR_PER_KG[h], rel=1e-14, abs=0.0
+        )
+        assert out["Contrails"][h]["EAGWP_Wm2yr"] == r["cont"] * EFFICACY["Contrails"]
+
+
+# ---------------------------------------------------------------------------
+# GWP params: an unknown or incomplete scaling stops at construction
+# ---------------------------------------------------------------------------
+
+
+def test_gwp_params_reject_unknown_scaling() -> None:
+    with pytest.raises(ClimateImpactStepError, match="Unknown non-CO2 scaling"):
+        GWPParams(non_co2_scaling="V1.0B")
+
+
+@pytest.mark.parametrize("method", ["C", "D"])
+@pytest.mark.parametrize("missing", ["CH4", "PMO"])
+def test_gwp_params_reject_missing_factor(
+    monkeypatch: pytest.MonkeyPatch, method: str, missing: str
+) -> None:
+    """A species without a factor must not fall back to 1.0."""
+    tables = {"C": dict(C_FACTORS), "D": dict(D_FACTORS)}
+    del tables[method][missing]
+    monkeypatch.setitem(non_co2_scaling._FACTORS, NEW, tables)
+    with pytest.raises(ClimateImpactStepError, match=missing):
+        GWPParams(non_co2_scaling=NEW)
 
 
 # ---------------------------------------------------------------------------
@@ -279,8 +367,8 @@ def test_agwp_attrs_follow_horizons() -> None:
 
 
 def test_accf_v10_is_rejected() -> None:
-    """aCCF V1.0 was removed: only V1.0A has scaling factors."""
-    with pytest.raises(ACCFStepError, match=r"Unknown ACCF version 'V1\.0' for"):
+    """aCCF V1.0 was removed: only V1.0A is implemented."""
+    with pytest.raises(ACCFStepError, match=r"Unknown ACCF version 'V1\.0';"):
         LocalACCFParams(accf_kwargs={"accf_v": "V1.0", "PMO": True})
 
 
@@ -298,12 +386,18 @@ def test_runner_config_default_is_accf_version() -> None:
     assert RunnerConfig().non_co2_scaling == "accf_version"
 
 
-def test_with_non_co2_scaling_sets_steps_and_copies_params() -> None:
+@pytest.mark.parametrize("non_co2_model", ["local_accf", "open_airclim"])
+@pytest.mark.parametrize("scaling", [LEGACY, NEW])
+def test_with_non_co2_scaling_sets_the_gwp_step_only(
+    non_co2_model: str, scaling: str
+) -> None:
     given = {"non_co2_model": {"accf_kwargs": {"accf_v": "V1.0A", "PMO": False}}}
-    cfg = RunnerConfig(params=given)
+    cfg = RunnerConfig(
+        params=given, non_co2_model=non_co2_model, non_co2_scaling=scaling
+    )
     out = with_non_co2_scaling(cfg)
-    assert out.params["non_co2_model"]["non_co2_scaling"] == "accf_version"
-    assert out.params["climate_impact"]["non_co2_scaling"] == "accf_version"
+    assert out.params["climate_impact"]["non_co2_scaling"] == scaling
+    assert "non_co2_scaling" not in out.params["non_co2_model"]
     # the caller's params are not changed
     assert given == {
         "non_co2_model": {"accf_kwargs": {"accf_v": "V1.0A", "PMO": False}}
@@ -317,27 +411,18 @@ def test_with_non_co2_scaling_rejects_conflicting_step_param() -> None:
         with_non_co2_scaling(cfg)
 
 
-@pytest.mark.parametrize(
-    ("non_co2_model", "match"),
-    [
-        ("local_accf", "no Method C divisor yet"),
-        ("open_airclim", "no Method D divisor yet"),
-    ],
-)
+def test_with_non_co2_scaling_rejects_unknown_scaling() -> None:
+    with pytest.raises(ValueError, match="Unknown non-CO2 scaling"):
+        with_non_co2_scaling(RunnerConfig(non_co2_scaling="V1.0B"))
+
+
 def test_with_non_co2_scaling_fails_at_start_up(
-    divisors_not_set: None, non_co2_model: str, match: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    cfg = RunnerConfig(non_co2_model=non_co2_model, non_co2_scaling=NEW)
-    with pytest.raises(Exception, match=match):
-        with_non_co2_scaling(cfg)
-
-
-def test_with_non_co2_scaling_accepts_set_divisors(divisors_set: None) -> None:
-    for name in ("local_accf", "open_airclim"):
-        out = with_non_co2_scaling(
-            RunnerConfig(non_co2_model=name, non_co2_scaling=NEW)
-        )
-        assert out.params["non_co2_model"]["non_co2_scaling"] == NEW
+    tables = {"C": {k: v for k, v in C_FACTORS.items() if k != "O3"}, "D": D_FACTORS}
+    monkeypatch.setitem(non_co2_scaling._FACTORS, NEW, tables)
+    with pytest.raises(ClimateImpactStepError, match="no Method C factor"):
+        with_non_co2_scaling(RunnerConfig(non_co2_scaling=NEW))
 
 
 def test_fleet_meta_data_reports_scaling() -> None:

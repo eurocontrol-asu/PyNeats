@@ -160,15 +160,19 @@ runner.eval()
 ### Non-CO2 scaling
 
 Both fleet runners and both single-flight runners take the non-CO2 scaling
-from `non_co2_scaling` (default `"accf_version"`, the scaling of aCCF
-v1.0A). To use the 2026 scaling for Methods C and D:
+from `non_co2_scaling`. A scaling is one multiplier per method and species
+(O3, CH4, PMO, H2O), applied in the climate metrics step to the Method C ATR
+and to the Method D AGWP. The default `"accf_version"` is the scaling used
+before 2026. To use the 2026 scaling for Methods C and D:
 
 ```python
 params = FleetRunnerParams(..., non_co2_scaling="scaling_to_baseline_2026")
 ```
 
-The runner stops at start-up if a divisor of that scaling is not set yet. Set it on the runner config only, not in
-`params["non_co2_model"]` or `params["climate_impact"]`. The value is written
+The factors and their derivation are in `pyneats/core/physics.py` (see also
+the [MRV specification](../explanation/mrv-specification.md), section 3.6).
+Set the scaling on the runner config only, not in
+`params["climate_impact"]`. The value is written
 to `results["fleet_meta_data"]["non_co2_scaling"]`.
 
 ### Single flight (debugging / notebooks)

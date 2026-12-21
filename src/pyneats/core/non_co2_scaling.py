@@ -1,45 +1,62 @@
 """
-Non-CO2 Scaling Schemes
+Non-CO2 Scaling Factors
 
-Resolves the non-CO2 scaling of Method C (aCCF) and Method D (OpenAirClim),
-selected by ``RunnerConfig.non_co2_scaling``:
+Resolves the non-CO2 scaling factors of Method C (aCCF) and Method D
+(OpenAirClim), selected by name with ``RunnerConfig.non_co2_scaling``.
 
-- ``"accf_version"`` (default): the scaling used before 2026. Method C divides
-  the raw aCCF regressions by ``ACCF_SCALE_*[accf_v]`` (local_accf.py) and the
-  ATR by ``RF_BACKWARD_FACTOR`` (gwp.py); Method D applies no factor.
-- ``"scaling_to_baseline_2026"``: one divisor per species and method
-  (``SCALING_TO_BASELINE_2026_METHOD_C`` / ``_D`` in core/physics.py). For
-  Method C it replaces both ``ACCF_SCALE_*[accf_v]`` and ``RF_BACKWARD_FACTOR``.
+A scaling is one multiplier per method and species (O3, CH4, PMO, H2O). The
+GWP step (steps/climate_metrics/gwp.py) applies it, the same way for both
+methods::
 
-PMO uses the CH4 divisor unless the table has its own ``"PMO"`` entry.
-Contrails are not scaled.
+    Method C: ATR_20_<species>   x factor   (ATR from the aCCF regression)
+    Method D: AGWP_<H>_<species> x factor   (AGWP from OpenAirClim)
+
+The climate steps (local_accf.py, open_airclim.py) write the model output
+without scaling. Contrails are not scaled.
+
+- ``"accf_version"`` (default): the scaling used before 2026. Method C:
+  1 / (aCCF V1.0A scaling x RF backward factor); Method D: 1.
+- ``"scaling_to_baseline_2026"``: Method D aligned with Lee et al., Method C
+  aligned with that Method D.
+
+The values, and how they are derived, are in core/physics.py. To add a
+scaling: add its two tables there, its name to ``NON_CO2_SCALINGS``
+(core/neats_default_parameters.py) and one entry to ``_FACTORS`` below.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Final
 from typing import Literal
 from typing import get_args
 
 from pyneats.core.neats_default_parameters import NON_CO2_SCALINGS
-from pyneats.core.physics import SCALING_TO_BASELINE_2026_METHOD_C
-from pyneats.core.physics import SCALING_TO_BASELINE_2026_METHOD_D
+from pyneats.core.physics import NON_CO2_FACTOR_ACCF_VERSION_METHOD_C
+from pyneats.core.physics import NON_CO2_FACTOR_ACCF_VERSION_METHOD_D
+from pyneats.core.physics import NON_CO2_FACTOR_BASELINE_2026_METHOD_C
+from pyneats.core.physics import NON_CO2_FACTOR_BASELINE_2026_METHOD_D
 
 
 __all__ = [
-    "ACCF_VERSION_SCALING",
+    "NON_CO2_SCALED_SPECIES",
     "check_non_co2_scaling",
-    "non_co2_scaling_divisors",
+    "non_co2_scaling_factors",
 ]
 
-# The scaling used before 2026 (ACCF_SCALE_*[accf_v] and RF_BACKWARD_FACTOR)
-ACCF_VERSION_SCALING: Final[str] = "accf_version"
+# Species that have a non-CO2 scaling factor (contrails have none)
+NON_CO2_SCALED_SPECIES: Final[tuple[str, ...]] = ("O3", "CH4", "PMO", "H2O")
 
-_DIVISORS: Final[Mapping[str, Mapping[str, Mapping[str, float | None]]]] = {
+# scaling name -> method -> species -> multiplier
+_FACTORS: Final[Mapping[str, Mapping[str, Mapping[str, float]]]] = {
+    "accf_version": {
+        "C": NON_CO2_FACTOR_ACCF_VERSION_METHOD_C,
+        "D": NON_CO2_FACTOR_ACCF_VERSION_METHOD_D,
+    },
     "scaling_to_baseline_2026": {
-        "C": SCALING_TO_BASELINE_2026_METHOD_C,
-        "D": SCALING_TO_BASELINE_2026_METHOD_D,
+        "C": NON_CO2_FACTOR_BASELINE_2026_METHOD_C,
+        "D": NON_CO2_FACTOR_BASELINE_2026_METHOD_D,
     },
 }
 
@@ -53,41 +70,35 @@ def check_non_co2_scaling(scaling: str) -> None:
         )
 
 
-def non_co2_scaling_divisors(
+def non_co2_scaling_factors(
     scaling: str, method: Literal["C", "D"]
-) -> dict[str, float] | None:
-    """Return the divisors of ``scaling`` for ``method``, keyed by species.
+) -> dict[str, float]:
+    """Return the multipliers of ``scaling`` for ``method``, keyed by species.
 
     Args:
         scaling: Name of the non-CO2 scaling (``RunnerConfig.non_co2_scaling``).
         method: ``"C"`` (aCCF) or ``"D"`` (OpenAirClim).
 
     Returns:
-        ``None`` for ``"accf_version"`` (the step applies its own factors);
-        otherwise ``{"O3", "CH4", "PMO", "H2O"}`` divisors; PMO is the CH4
-        value when the table has no ``"PMO"`` entry.
+        ``{"O3", "CH4", "PMO", "H2O"}`` multipliers (dimensionless).
 
     Raises:
-        ValueError: ``scaling`` is unknown, or one of its divisors is not set
-            yet (None) or is not a positive number.
+        ValueError: ``scaling`` is unknown, or one of its factors is missing
+            or is not a positive finite number.
     """
     check_non_co2_scaling(scaling)
-    if scaling == ACCF_VERSION_SCALING:
-        return None
-
-    table = _DIVISORS[scaling][method]
-    not_set = sorted(sp for sp, v in table.items() if v is None)
-    if not_set:
+    table = _FACTORS[scaling][method]
+    missing = sorted(sp for sp in NON_CO2_SCALED_SPECIES if table.get(sp) is None)
+    if missing:
         raise ValueError(
-            f"Non-CO2 scaling '{scaling}' has no Method {method} divisor yet for "
-            f"{not_set} (set them in pyneats/core/physics.py)"
+            f"Non-CO2 scaling '{scaling}' has no Method {method} factor for "
+            f"{missing} (set them in pyneats/core/physics.py)"
         )
-    divisors = {sp: float(v) for sp, v in table.items() if v is not None}
-    bad = sorted(sp for sp, v in divisors.items() if not v > 0.0)
+    factors = {sp: float(table[sp]) for sp in NON_CO2_SCALED_SPECIES}
+    bad = sorted(sp for sp, v in factors.items() if not (math.isfinite(v) and v > 0.0))
     if bad:
         raise ValueError(
-            f"Non-CO2 scaling '{scaling}' Method {method} divisors must be "
-            f"positive; got {[(sp, divisors[sp]) for sp in bad]}"
+            f"Non-CO2 scaling '{scaling}' Method {method} factors must be "
+            f"positive; got {[(sp, factors[sp]) for sp in bad]}"
         )
-    divisors.setdefault("PMO", divisors["CH4"])
-    return divisors
+    return factors
