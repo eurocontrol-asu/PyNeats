@@ -14,7 +14,7 @@ from typing import Final
 
 import pandas as pd
 
-from pyneats.core.neats_default_parameters import DEFAULT_CLIMACCF_KWARGS
+from pyneats.core.neats_default_parameters import DEFAULT_ACCF_KWARGS
 from pyneats.core.neats_default_parameters import DEFAULT_NON_CO2_SCALING
 from pyneats.core.neats_default_parameters import MAX_NONCO2_CO2_RATIO
 from pyneats.core.non_co2_scaling import ACCF_VERSION_SCALING
@@ -82,7 +82,7 @@ class GWPParams(BaseParams):
     efficacy: Mapping[str, float] = field(default_factory=lambda: EFFICACY)
     # H0 of the input ATR columns [years]
     atr_ref_horizon: int = field(
-        default_factory=lambda: DEFAULT_CLIMACCF_KWARGS.get("time_horizon", 20)
+        default_factory=lambda: DEFAULT_ACCF_KWARGS.get("time_horizon", 20)
     )
     # Method C divisors, used under the "accf_version" non-CO2 scaling only
     # (other scalings put all the Method C scaling in the aCCF step: 1.0 here)

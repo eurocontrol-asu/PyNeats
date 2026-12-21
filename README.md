@@ -24,7 +24,7 @@ The library is designed for **researchers, airspace operators, regulators, and i
 ## ✨ Features
 
 - **Full MRV compliance**: Implements the MRV technical requirements for non-CO₂ climate impact assessment
-- **Multi-library integration**: Seamless interoperability between PyContrails, ClimAccf, PyBADA, and open-airclim
+- **Multi-library integration**: Seamless interoperability between PyContrails, PyBADA, and open-airclim
 - **Aircraft- and flight-level analysis**: Uses flight trajectory, performance, and meteorological data
 - **Contrail modelling**: Predicts contrail formation and persistence from actual flight and weather data
 - **Climate metric computation**: Outputs Global Warming Potential (GWP) and other climate response metrics
@@ -136,7 +136,7 @@ src/pyneats/
 │   ├── interpolation/ # Trajectory and performance interpolation
 │   ├── performance/   # Aircraft performance modeling (PyBADA integration)
 │   ├── emissions/     # Fuel burn and emissions calculation
-│   ├── climate_functions/  # Climate response functions (CoCiP, CLIMaCCF, local aCCF)
+│   ├── climate_functions/  # Climate response functions (CoCiP, local aCCF, OpenAirClim)
 │   └── climate_metrics/    # GWP and climate impact metrics
 └── resources/         # Bundled data resources (engine UIDs, base inventories, etc.)
 ```
@@ -144,7 +144,7 @@ src/pyneats/
 **Key Design Principles:**
 - **Modular pipeline**: Each step is independent and can be tested/reused separately
 - **Type safety**: mypy type checking for reliability
-- **Open-source integration**: Uses PyContrails, ClimAccf, PyBADA, and open-airclim
+- **Open-source integration**: Uses PyContrails, PyBADA, and open-airclim
 - **Performance-optimized**: Vectorized operations for fleet-level computations with joblib parallelization
 
 ---

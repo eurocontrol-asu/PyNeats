@@ -29,7 +29,7 @@ hide:
 
 PyNeats implements the computation pipeline defined in the *Reference set of technical specifications for the MRV* (EC-CLIMA/2024/NP/0014). It turns 4D flight trajectories into climate-forcing metrics (CO₂-equivalent, GWP) for the non-CO₂ effects of aviation — contrails, NOₓ, soot, water vapour.
 
-The pipeline is **modular**: parsing, interpolation, weather, performance, emissions, climate functions, climate metrics — each step swappable, each built on established libraries (PyBADA, PyContrails, CLIMaCCF, OpenAirClim).
+The pipeline is **modular**: parsing, interpolation, weather, performance, emissions, climate functions, climate metrics — each step swappable, each built on established libraries (PyBADA, PyContrails, OpenAirClim; the aCCF regressions follow CLIMaCCF).
 
 ## Documentation
 

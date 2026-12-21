@@ -139,8 +139,9 @@ EFFICACY: Final[dict[str, float]] = {
 # Dahlmann et al., 2025
 # Therefore used here to discount accf output value before applying
 # conversion factors from Dahlmann et al., 2025
-# Used as a divisor in gwp.py. The values are approximately 1 / ACCF_SCALE_*["V1.0"]
-# (1/1.97 = 0.508, 1/2.03 = 0.493, 1/1.92 = 0.521), so the two tables are coupled.
+# Used as a divisor in gwp.py. The values are approximately 1 over the scaling
+# factors of aCCF V1.0 (1/1.97 = 0.508, 1/2.03 = 0.493, 1/1.92 = 0.521; V1.0 is
+# no longer available in PyNEATS).
 # PMO has the CH4 value: in Method C its ATR is derived from the CH4 aCCF
 # (ATR_PMO = PMO_CH4_RF_RATIO x ATR_CH4), so it carries the same aCCF scaling.
 RF_BACKWARD_FACTOR: Final[dict[str, float]] = {
@@ -155,11 +156,11 @@ RF_BACKWARD_FACTOR: Final[dict[str, float]] = {
 # calc_ch4.py:217 (v0.13.0). local_accf.py uses it to write ATR_20_PMO.
 PMO_CH4_RF_RATIO: Final[float] = 0.29
 
-# ACCFs scaling factors, keyed by aCCF version; local_accf divides the aCCF output
-# by them
-ACCF_SCALE_03: Final[Mapping[str, float]] = {"V1.0": 1.97, "V1.0A": 11.0}
-ACCF_SCALE_CH4: Final[Mapping[str, float]] = {"V1.0": 2.03, "V1.0A": 35.0}
-ACCF_SCALE_H2O: Final[Mapping[str, float]] = {"V1.0": 1.92, "V1.0A": 3.0}
+# aCCF scaling factors (Matthes et al., 2023), keyed by aCCF version (V1.0A only);
+# local_accf divides the aCCF output by them
+ACCF_SCALE_03: Final[Mapping[str, float]] = {"V1.0A": 11.0}
+ACCF_SCALE_CH4: Final[Mapping[str, float]] = {"V1.0A": 35.0}
+ACCF_SCALE_H2O: Final[Mapping[str, float]] = {"V1.0A": 3.0}
 
 # Non-CO2 scaling "scaling_to_baseline_2026" (DLR, 2026): Method D is aligned
 # with Lee et al. on a global inventory (D*), then Method C with D* on the MRV

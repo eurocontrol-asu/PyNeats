@@ -7,7 +7,7 @@ Calculates temperature responses in K at 20 years horizon for three key species:
     - Methane (CH4) depletion from NOx emissions
     - Water vapor (H2O) direct effects
 
-The use of a local implementation allows for a more efficient computation, avoiding heavy weather data transfers and overheads between PyContrails and ClimaCCF.
+The use of a local implementation allows for a more efficient computation, avoiding heavy weather data transfers between pycontrails and the CLIMaCCF library, whose aCCF V1.0A regressions it implements.
 """
 
 from __future__ import annotations
@@ -15,12 +15,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field
+from typing import Any
 
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 from pycontrails import Flight
+from pycontrails.core.met import MetDataset
 
+from pyneats.core.neats_default_parameters import DEFAULT_ACCF_KWARGS
 from pyneats.core.neats_default_parameters import DEFAULT_ACCF_VALIDITY_PRESSURE
 from pyneats.core.non_co2_scaling import ACCF_VERSION_SCALING
 from pyneats.core.non_co2_scaling import non_co2_scaling_divisors
@@ -32,7 +35,7 @@ from pyneats.core.physics import PVU_PER_SI
 from pyneats.core.physics import SOLAR_CONSTANT
 from pyneats.core.steps import BaseStep
 from pyneats.core.steps_registry import register
-from pyneats.steps.climate_functions.climaccf import ACCFParams
+from pyneats.steps.climate_functions.params import ClimateParams
 from pyneats.steps.climate_functions.protocol import ACCFStepError
 from pyneats.steps.climate_functions.protocol import NonCO2Model
 from pyneats.steps.climate_functions.views import FlightWithNonCO2Impact
@@ -46,8 +49,16 @@ __all__ = ["LocalACCFParams", "LocalACCFModel"]
 
 
 @dataclass(frozen=True)
-class LocalACCFParams(ACCFParams):
+class LocalACCFParams(ClimateParams):
     """Parameters for the Local Algorithmic Climate Change Functions (ACCF) model."""
+
+    # Accepted and not used: the flight runner passes its met and rad datasets
+    # to every non-CO2 step. The aCCF inputs are read from the flight columns.
+    met: MetDataset | None = None
+    surface: MetDataset | None = None
+
+    # ``accf_v`` (aCCF version, "V1.0A") and ``PMO`` (write ATR_20_PMO)
+    accf_kwargs: Mapping[str, Any] = field(default_factory=lambda: DEFAULT_ACCF_KWARGS)
 
     col_air_temperature: str = "air_temperature"  # [K]
     col_geopotential: str = "geopotential"  # [m^2 s^-2]
@@ -130,7 +141,7 @@ def _fin_rowwise(
 # ----------------------------- Model ---------------------------------- #
 
 
-@register(NonCO2Model, "local_accf")  # type: ignore[type-abstract]  #  replaces the ClimAccf backend
+@register(NonCO2Model, "local_accf")  # type: ignore[type-abstract]
 class LocalACCFModel(
     BaseStep[
         FlightWithEmissions,

@@ -17,20 +17,17 @@ A **modular architecture** is used: functionalities are organised into isolated 
 From a computational standpoint, PyNeats relies on external Python libraries to compute per-flight CO₂ equivalents (including non-CO₂ effects):
 
 - **pyBADA** — aircraft performance computation
-- **pyContrails** — CoCiP (contrails, Method C) and the pycontrails aCCF wrapper
-- **aCCFs (non-CO₂ species other than contrails, Method C)** — two swappable implementations selectable via the step registry:
-    - **`ACCFModel`** — delegates to the **CLIMaCCF** Python package (reference implementation from Yin/Dietmüller et al.) through the pycontrails `ACCF` wrapper. Selected with `non_co2_model="accf"`. The `climaccf` package is not a PyNeats dependency and must be installed separately (`pip install git+https://github.com/dlr-pa/climaccf.git`). It works in fleet runs: the fleet runner gives the step its met and radiation datasets, and the step builds a new pycontrails `ACCF` for each flight.
-    - **`LocalACCFModel`** — a local in-tree reimplementation of the aCCF v1.0A regressions, provided for computational efficiency and to remove the CLIMaCCF runtime dependency. Emulates CLIMaCCF numerically and is validated against it.
+- **pyContrails** — CoCiP (contrails, Method C)
+- **aCCFs (non-CO₂ species other than contrails, Method C)** — **`LocalACCFModel`**, an in-tree implementation of the aCCF v1.0A regressions of the **CLIMaCCF** library (Yin, Dietmüller et al.), validated against it. PyNeats does not call CLIMaCCF at run time; the step that wrapped the library (`non_co2_model="accf"`) and aCCF v1.0 have been removed.
 - **OpenAirClim** — Method D (small emitters)
 
 !!! info "aCCF terminology"
 
-    The terms **aCCF**, **CLIMaCCF** and **climaccf** are not interchangeable:
+    The terms **aCCF** and **CLIMaCCF** are not interchangeable:
 
     - **aCCF** — *algorithmic Climate Change Function*: a family of regression formulas (scientific concept).
-    - **CLIMaCCF** — the original reference library implementing aCCFs (Yin, Dietmüller et al.).
-    - **climaccf** — the Python package name on PyPI that packages CLIMaCCF.
-    - **ACCFModel** / **LocalACCFModel** — PyNeats step classes; the first wraps `climaccf`, the second is a local reimplementation.
+    - **CLIMaCCF** — the original reference library implementing aCCFs (Yin, Dietmüller et al.); not a PyNeats dependency.
+    - **LocalACCFModel** — the PyNeats step class that implements the aCCF v1.0A regressions.
 
 All versions of each external library are documented in PyNeats and in the [NEATS User Group](https://eurocontrol.sharepoint.com/sites/coll-NEATSUserGroup) SharePoint.
 
@@ -277,8 +274,7 @@ The parameterisation of the climate functions is specified precisely in the requ
       PMO is 0.29 × the CH₄ ATR times the CH₄ divisor over the PMO divisor.
       The divisors are in `SCALING_TO_BASELINE_2026_METHOD_C` / `_D`
       (`pyneats.core.physics`). **The values are provisional.** A run with a
-      divisor that is not set stops at start-up. The `"accf"` (CLIMaCCF)
-      backend only supports `"accf_version"`.
+      divisor that is not set stops at start-up.
 
 ### 3.7 Climate Metrics
 
@@ -449,8 +445,7 @@ $$
 | Term | Definition |
 |---|---|
 | aCCF | algorithmic Climate Change Function — family of regression formulas |
-| CLIMaCCF | Reference library implementing aCCFs (Yin, Dietmüller et al.) |
-| climaccf | Python package name on PyPI that packages CLIMaCCF |
+| CLIMaCCF | Reference library implementing aCCFs (Yin, Dietmüller et al.); its v1.0A regressions are implemented in PyNeats |
 | AGWP | Absolute Global Warming Potential |
 | AO | Aircraft Operator |
 | ATR | Average Temperature Response |

@@ -19,7 +19,6 @@ graph LR
         D -.-> BADA["PyBADA"]
         E -.-> PC1["PyContrails"]
         F -.-> PC2["PyContrails / CoCiP"]
-        F -.-> ACCF["CLIMaCCF"]
         F -.-> OAC["OpenAirClim"]
     end
 ```
@@ -112,4 +111,4 @@ Fleet runners use `joblib` for parallelisation with fault tolerance per flight.
 | Step registry | Runtime lookup enables configuration-driven pipelines |
 | Progressive flight views | Type safety — each step declares its required inputs |
 | `src/` layout | PEP 621, no import conflicts |
-| No new numerical kernels | Relies on PyContrails, PyBADA, CLIMaCCF for computation |
+| No new numerical kernels | Relies on PyContrails, PyBADA and OpenAirClim for computation; the aCCF regressions follow CLIMaCCF |

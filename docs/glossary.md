@@ -52,10 +52,8 @@ section of the MRV specification page.
 
 | Term | Definition |
 |---|---|
-| **CLIMaCCF** | Reference Python library implementing aCCFs (Yin, Dietmüller et al.). |
-| **climaccf** | PyPI package name that distributes CLIMaCCF. |
-| **`ACCFModel`** | PyNeats step class that wraps `climaccf`. |
-| **`LocalACCFModel`** | PyNeats step class — in-tree reimplementation of aCCF v1.0A, emulating CLIMaCCF without the runtime dependency. |
+| **CLIMaCCF** | Reference Python library implementing aCCFs (Yin, Dietmüller et al.). Not a PyNeats dependency. |
+| **`LocalACCFModel`** | PyNeats step class — in-tree implementation of the aCCF v1.0A regressions of CLIMaCCF. |
 | **pycontrails** | Python library providing CoCiP + atmospheric utilities. |
 | **pyBADA** | EUROCONTROL Python wrapper over BADA performance coefficients. |
 | **OpenAirClim** | Library for Method D (small-emitter climate metrics). |
